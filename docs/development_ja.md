@@ -196,6 +196,8 @@ SDKとC/C++ランタイムは静的リンクします。Media FoundationはWindo
 VLC、FFmpeg、MinGWランタイム、外部SDKのDLLは同梱しません。
 
 新しいチェックアウトでCargoを直接使う場合は、先に`python scripts/prepare_sdk.py`を実行します。
+`Expected SDK`と表示された場合は、ローカルの変更を残すために`.deps/kysdk`の名前を変更します。
+スクリプトを再実行すると、指定のコミットからSDKを取得します。
 
 SDKの準備処理は、固定コミットとファイルハッシュを検証して再生用の互換定義を抽出します。
 そこへMITのCPU出力アダプターを追加します。生成したSDKコードは`.deps/`内に置き、元のライセンス表記を維持します。

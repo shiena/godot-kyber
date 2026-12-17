@@ -199,6 +199,8 @@ The build statically links the SDK and C/C++ runtime. Media Foundation is resolv
 No VLC, FFmpeg, MinGW runtime, or external SDK DLL is packaged.
 
 Run `python scripts/prepare_sdk.py` before direct Cargo commands on a fresh checkout.
+If the script reports `Expected SDK`, rename the existing `.deps/kysdk` directory to preserve local changes.
+Run the script again to fetch the pinned revision.
 
 SDK preparation extracts player compatibility types from immutable, hash-checked
 Kyber sources and appends the MIT CPU adapter. Generated SDK code stays under

@@ -274,7 +274,7 @@ async fn send(
                 _ = &mut finish => break,
                 _ = clients.join_next(), if !clients.is_empty() => {},
                 incoming = server.accept() => {
-                    let Some(transport) = incoming? else { break };
+                    let Some(handshake) = incoming else { break };
                     // Bound simultaneous handshakes and connected receivers.
                     if clients.len() >= 16 { continue; }
                     let token = token.clone();
@@ -284,6 +284,9 @@ async fn send(
                     let status = status.clone();
                     let options_transport = transport_mode;
                     clients.spawn(async move {
+                        let Ok(Ok(transport)) = timeout(Duration::from_secs(10), handshake).await else {
+                            return;
+                        };
                         let _ = serve_viewer(transport, token, receive, audio_receive, ready, status, (options_transport, video.h264)).await;
                     });
                 }
@@ -1207,13 +1210,13 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "sender did not bind");
             thread::sleep(Duration::from_millis(10));
         };
-        let connect = || {
+        let connect = |code: &str| {
             let frames = Arc::new(Mailbox::default());
             let session = Session::start(
                 Mode::Receive {
                     host: "127.0.0.1".into(),
                     port: address.port(),
-                    code: code.clone(),
+                    code: code.to_owned(),
                 },
                 frames.clone(),
             )
@@ -1246,11 +1249,24 @@ mod tests {
                 thread::sleep(Duration::from_millis(50));
             }
         };
-        let (first, first_frames) = connect();
+        let (first, first_frames) = connect(&code);
         pump_until("first receiver", &first, &first_frames, &|| {
             first_frames.take().is_some()
         });
-        let (second, second_frames) = connect();
+        // A failed QUIC handshake must leave the listener and existing viewers running.
+        let (_, token, _) = parse_code(&code).unwrap();
+        let (rejected, _) = connect(&transport.code(&"00".repeat(32), token));
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !rejected.status.lock().unwrap().finished {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "handshake did not fail"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(rejected.status.lock().unwrap().failed);
+        drop(rejected);
+        let (second, second_frames) = connect(&code);
         pump_until("late receiver", &second, &second_frames, &|| {
             second_frames.take().is_some()
         });
@@ -1260,7 +1276,7 @@ mod tests {
         pump_until("receiver disconnect", &second, &second_frames, &|| {
             second_frames.take().is_some() && host.status.lock().unwrap().clients == 1
         });
-        let (third, third_frames) = connect();
+        let (third, third_frames) = connect(&code);
         pump_until("replacement receiver", &third, &third_frames, &|| {
             third_frames.take().is_some()
         });

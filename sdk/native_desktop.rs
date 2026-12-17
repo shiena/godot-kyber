@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 // Native media adapter for the pinned Kyber SDK. Input lifecycle remains upstream.
-use super::{KymuxBackendConfig, PlatformEndpoints};
+use super::{KymuxBackendConfig, StreamingEndpoints};
 use crate::metrics::MetricsProducer;
 use crate::platform::message::MessageForwarder;
 use crate::platform::player::{self, PlayerListener};
 use crate::platform::{InputClient, InputPipeline};
-use crate::{BackendDriver, Error, MessageSender, Result};
+use crate::{Error, MessageSender, Result, StreamingDriver};
 use async_trait::async_trait;
 use kymux::{kycom, types};
 use log::info;

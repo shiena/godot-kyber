@@ -364,11 +364,11 @@ mod audio_tests {
                     let userdata = (&mut *state as *mut Callbacks).cast();
                     let (done_send, done_recv) = tokio::sync::oneshot::channel();
                     let sending = async {
-                        let pending = kyproto::Connection::accept_with_auth(
-                            server.accept().await.unwrap().unwrap(),
-                        )
-                        .await
-                        .unwrap();
+                        let handshake = server.accept().await.unwrap();
+                        let pending =
+                            kyproto::Connection::accept_with_auth(handshake.await.unwrap())
+                                .await
+                                .unwrap();
                         assert_eq!(pending.get_auth().token(), token);
                         let connection = pending.accept_authentication().await.unwrap();
                         let (_, endpoint) = connection

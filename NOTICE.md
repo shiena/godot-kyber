@@ -25,7 +25,7 @@ extraction script, are MIT-licensed. The root and media Cargo packages declare
 handle types from the pinned SDK's `kyvlcplayer/src/player.rs` and
 `window_handle.rs`. It verifies their Git blob IDs before extraction. These
 sources are copyright 2022–2026 Kyber SAS, at KyCtl revision
-`92c632f9e889917a34aaa7697fb88b4991054b1c`.
+`7bf6e1b7da378a7c807c12786ab965cd0cacb4a1`.
 
 The script writes the combined player module only into the ignored
 `.deps/kysdk/kyctl/kyclient/src/platform/desktop/player.rs` build tree. It

@@ -339,12 +339,8 @@ pub unsafe extern "C" fn kyclient_godot_start(
         return -1;
     }
     let config = crate::StreamingSessionConfig {
-        protocol: crate::StreamingProtocol::Kymux(kyctl_common::kymux::KymuxConfig::KyProto(
-            kyctl_common::kymux::KyProtoConfig {
-                video_protocol: kyctl_common::kymux::VideoProtocol::GopStream,
-                audio_protocol: kyctl_common::kymux::AudioProtocol::Reliable,
-            },
-        )),
+        video_protocol: crate::VideoProtocol::GopStream,
+        audio_protocol: crate::AudioProtocol::Reliable,
         bitrate,
         video: vec![crate::VideoSessionConfig {
             display_id: display,
@@ -371,7 +367,12 @@ pub unsafe extern "C" fn kyclient_godot_start(
             clipboard: session.clipboard_enabled,
         }),
     };
-    if session.client.start_streaming(config).is_err() {
+    let data_plane = crate::DataPlaneConfig::Kymux(crate::KymuxConfig::KyProto);
+    if session
+        .client
+        .start_streaming(config, Some(data_plane))
+        .is_err()
+    {
         return -1;
     }
     *started = true;

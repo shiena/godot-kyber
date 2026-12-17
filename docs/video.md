@@ -112,7 +112,7 @@ The embedded SDK provides this feature. The bridge forwards `DataPlaneClosed` as
 
 File-transfer receivers, RPC peers, and standalone video resources do not enable this feature. In particular, the custom file protocol isn't an official SDK host session. Tests emulate SDK callbacks on the same fixture handle and verify restoration, terminal failure, and cancellation. The updated bridge also passes a type check inside the pinned SDK. Reconnection against a real Kyber host has not been verified.
 
-Official implementation: [configuration and reconnection state machine](https://gitlab.com/kyber/core/kyctl/-/blob/92c632f9e889917a34aaa7697fb88b4991054b1c/kyclient/src/lib.rs).
+Official implementation: [configuration and reconnection state machine](https://gitlab.com/kyber/core/kyctl/-/blob/7bf6e1b7da378a7c807c12786ab965cd0cacb4a1/kyclient/src/lib.rs).
 
 ### Use a standalone video resource
 

@@ -9,8 +9,8 @@ import os
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SDK_REV = "ebca32a08f6488ea23750943ded52119efd584d6"
-CTL_REV = "92c632f9e889917a34aaa7697fb88b4991054b1c"
+SDK_REV = "2549fd582467261d77f8c1b46682616e30ca68f7"
+CTL_REV = "7bf6e1b7da378a7c807c12786ab965cd0cacb4a1"
 
 
 def git(path, *args):
@@ -62,7 +62,7 @@ def main():
         subprocess.run(["git", "clone", "https://gitlab.com/kyber/core/kysdk.git", str(sdk)], check=True)
         git(sdk, "checkout", "--detach", SDK_REV)
     if git(sdk, "rev-parse", "HEAD") != SDK_REV:
-        raise RuntimeError(f"Expected SDK {SDK_REV}; use a separate checkout")
+        raise RuntimeError(f"Expected SDK {SDK_REV}. Rename {sdk} and rerun to fetch the pinned SDK.")
     git(sdk, "submodule", "update", "--init", "--depth", "1")
     git(sdk / "kynput", "submodule", "update", "--init", "--recursive", "--depth", "1")
     ctl = sdk / "kyctl"

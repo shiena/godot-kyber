@@ -38,11 +38,11 @@ VLCとFFmpegは同梱しません。OSコーデックの利用は再配布する
 
 ## Kyberに存在する未統合の機能
 
-2026年11月21日時点の公式資料、0.29までのリリース情報、固定SDKを確認した比較です。統合上の差分を示すもので、実装予定を確約するロードマップではありません。Kyber側の対応状況はOS、バックエンド、SDKの版に依存します。Godot向けAPIがなくても、ホスト側だけで利用できる機能があります。既存ホストとの接続は引き続き未検証です。
+2026年11月21日に確認した公式資料と0.29までのリリース情報に基づく比較です。現在のアドオンには[Kyber SDK 0.30.0](https://gitlab.com/kyber/core/kysdk/-/tags/0.30.0)を組み込んでいます。統合上の差分を示すもので、実装予定を確約するロードマップではありません。Kyber側の対応状況はOS、バックエンド、SDKの版に依存します。Godot向けAPIがなくても、ホスト側だけで利用できる機能があります。既存ホストとの接続は引き続き未検証です。
 
 | 機能 | Kyber側の対応 | Godotアドオンの現状 |
 |---|---|---|
-| 映像コーデック | クライアントSDKはH.264、HEVC、AV1の選択肢を定義しています。[クライアントSDK](https://gitlab.com/kyber/core/kyctl/-/blob/92c632f9e889917a34aaa7697fb88b4991054b1c/kyclient/src/lib.rs) | 既存ホストにはH.264を要求します。コーデック選択は未公開です。動画ファイルデモはJPEGまたはH.264を選べる別のアプリ専用プロトコルです。HEVCとAV1は未対応です。 |
+| 映像コーデック | クライアントSDKはH.264、HEVC、AV1の選択肢を定義しています。[クライアントSDK](https://gitlab.com/kyber/core/kyctl/-/blob/7bf6e1b7da378a7c807c12786ab965cd0cacb4a1/kyclient/src/lib.rs) | 既存ホストにはH.264を要求します。コーデック選択は未公開です。動画ファイルデモはJPEGまたはH.264を選べる別のアプリ専用プロトコルです。HEVCとAV1は未対応です。 |
 | キャプチャ・ハードウェアエンコード | サーバーはNVENC、x264に対応し、AMF、QSV、VAAPIは実験的対応として記載されています。[サーバー設定](https://docs.kyber.tech/docs/GettingStarted/KyberServerConfig/) | `KyberFileVideo.start_viewport_sender()`でViewportを取得できます。CPUへの読み戻しと、JPEGまたはH.264の符号化を使います。H.264の高速化はOSとコーデックに依存します。[H.264](h264_ja.md)を参照してください。完全なKyberホスト機能はありません。外部ホストのハードウェアエンコードとGodotでのGPUテクスチャ共有は別の機能です。 |
 | 音声 | 音声通信に対応し、SDKには再生機能とOpus対応があります。[0.29リリース情報](https://kyber.tech/article/v-029/) | Windows・macOS・Linux・Android・iOSの動画ファイルではPCM取得、Opus、KyProto音声通信、kyaudioreg、Godotの映像同期再生に対応します。マイク・音声バスのキャプチャと独立したKyberAudioStreamにも対応します。既存ホストのOpus音声受信も実装しています。実ホストとの相互運用は未検証です。 |
 | 拡張入力 | ゲームパッドに対応し、入力SDKにはマウスホイールも定義されています。[Windows導入手順](https://docs.kyber.tech/docs/GettingStarted/Kyber-installation-notes-windows/)、[入力SDK](https://gitlab.com/kyber/core/kynput) | キーボード、相対マウス移動、3ボタン、ホイール、標準ゲームパッドのボタン・軸をSDKのパケットで転送します。`KyberInputRelay`でSDKの振動受信とタッチのマウス変換に対応します。Godot間では標準RPCでマルチタッチ・追加パドル・振動を交換します。公式ホストへのマルチタッチ・パドル入力は未対応です。[拡張入力](extensions_ja.md#拡張入力を転送する)を参照します。 |

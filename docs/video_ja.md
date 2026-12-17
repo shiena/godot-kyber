@@ -96,7 +96,7 @@ SDKの`Reconnecting`イベントを`RECONNECTING`と`get_reconnect_attempts()`�
 
 動画ファイル受信、RPC、単独動画リソースでは、この機能を有効にしていません。独自の動画ファイル通信は公式SDKホストへの接続ではないためです。テストでは同一のテスト用ハンドルからSDKイベントを模擬し、配信復元、最終的な失敗、キャンセルを検証します。固定SDKにブリッジを組み込んだ型チェックも実施済みです。実際のKyberホストでの再接続は未検証です。
 
-公式実装: [接続設定と再接続処理](https://gitlab.com/kyber/core/kyctl/-/blob/92c632f9e889917a34aaa7697fb88b4991054b1c/kyclient/src/lib.rs)。
+公式実装: [接続設定と再接続処理](https://gitlab.com/kyber/core/kyctl/-/blob/7bf6e1b7da378a7c807c12786ab965cd0cacb4a1/kyclient/src/lib.rs)。
 
 ### 動画リソースを単独で使う
 

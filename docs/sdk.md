@@ -7,14 +7,14 @@
 
 ## 固定したソース
 
-Kyber 0.29系SDKを拡張へ組み込みます。
+[Kyber SDK 0.30.0](https://gitlab.com/kyber/core/kysdk/-/tags/0.30.0)を拡張へ組み込みます。
 
 | リポジトリ | コミット |
 |---|---|
-| kysdk | `ebca32a08f6488ea23750943ded52119efd584d6` |
-| kyctl | `92c632f9e889917a34aaa7697fb88b4991054b1c` |
+| kysdk | `2549fd582467261d77f8c1b46682616e30ca68f7` |
+| kyctl | `7bf6e1b7da378a7c807c12786ab965cd0cacb4a1` |
 
-kymux、kynput、kyutilはkysdkのサブモジュールで固定します。
+kymedia、kymux、kynput、kyutilはkysdkのサブモジュールで固定します。
 `prepare_sdk.py`はバージョンを確認してパッチを適用します。再実行しても変更は重複しません。
 再生イベント・リスナー・ウィンドウハンドルの定義は、KyCtlの固定コミットから抽出します。
 抽出前にファイルハッシュを確認し、独自のMITアダプターと組み合わせて`.deps/`内へ生成します。

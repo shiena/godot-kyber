@@ -5,8 +5,11 @@
 
 [patch.crates-io]
 log4ky              = { path = ".deps/kysdk/kyutil/log4ky" }
+libkypc             = { path = ".deps/kysdk/kyutil/libkypc" }
 kycom               = { path = ".deps/kysdk/kymux/kycom" }
+kyconnector-types   = { path = ".deps/kysdk/kymux/kyconnector-types" }
 kymux               = { path = ".deps/kysdk/kymux/kymux" }
+kymux-types         = { path = ".deps/kysdk/kymux/kymux-types" }
 kyaudioreg          = { path = ".deps/kysdk/kymedia/kyaudioreg" }
 kynput              = { path = ".deps/kysdk/kynput/kynput" }
 kynput-rs           = { path = ".deps/kysdk/kynput/kynput-rs" }
