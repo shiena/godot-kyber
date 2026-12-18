@@ -5,11 +5,61 @@
 import hashlib
 import json
 import pathlib
+import subprocess
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
-from package_release import BINARIES, ROOT, package
+from package_release import BINARIES, ROOT, package, version_for
+from prepare_release import prepare
+
+
+class ReleaseVersion(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.manifest = self.root / "Cargo.toml"
+        self.manifest.write_text(
+            '[package]\nname = "godot-kyber"\nversion = "0.1.0"\nedition = "2024"\n'
+            '[package.metadata]\nversion = "1.2.3"\n', encoding="utf-8")
+        (self.root / "src").mkdir()
+        (self.root / "src/lib.rs").touch()
+
+    def test_next_version_builds_with_a_matching_lockfile(self):
+        gut = self.root / "demo/addons/gut/plugin.cfg"
+        gut.parent.mkdir(parents=True)
+        gut.write_text('[plugin]\nversion="9.6.1"\n')
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True)
+        self.assertEqual(prepare(self.root, "0.2.0"), "v0.2.0")
+        subprocess.run(["cargo", "update", "--workspace", "--offline"], cwd=self.root, check=True)
+        lock = tomllib.loads((self.root / "Cargo.lock").read_text())
+        self.assertEqual(lock["package"][0]["version"], "0.2.0")
+        self.assertEqual(version_for(self.root, "v0.2.0"), "v0.2.0")
+        self.assertIn('version = "1.2.3"', self.manifest.read_text())
+        self.assertEqual(gut.read_text(), '[plugin]\nversion="9.6.1"\n')
+        self.assertFalse((self.root / "demo/addons/kyber/plugin.cfg").exists())
+
+    def test_prefixed_prerelease_updates_the_kyber_plugin_if_present(self):
+        plugin = self.root / "demo/addons/kyber/plugin.cfg"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text('[plugin]\nversion="0.1.0"\n')
+        for value in ("v0.2.0-rc.1", "0.2.0-rc.1"):
+            self.assertEqual(prepare(self.root, value), "v0.2.0-rc.1")
+            self.assertEqual(plugin.read_text(), '[plugin]\nversion="0.2.0-rc.1"\n')
+
+    def test_existing_tag_and_invalid_input_leave_the_manifest_unchanged(self):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "Test"],
+                       cwd=self.root, check=True)
+        subprocess.run(["git", "tag", "v0.2.0"], cwd=self.root, check=True)
+        before = self.manifest.read_bytes()
+        for value in ("0.2.0", "v0.2.0", "", "v1.2", "vv0.3.0", "0.3.0\nx=1", "01.0.0", "1.0.0-rc..1"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                prepare(self.root, value)
+            self.assertEqual(self.manifest.read_bytes(), before)
 
 
 class ReleasePackages(unittest.TestCase):

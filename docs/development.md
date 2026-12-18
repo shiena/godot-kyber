@@ -184,12 +184,14 @@ The separate **Release** workflow follows godot-servo's package layout. It build
 
 The release flow builds and packages addons; it doesn't export APKs, IPAs, or desktop applications, or run device tests. Normal CI retains its test jobs. An absent platform binary, incorrect architecture, mock build, or checksum mismatch fails packaging.
 
-Update the crate version and lockfile before starting a release. In GitHub Actions, run **Release** with the matching version, such as `v0.1.0`. After all builds succeed, the workflow publishes both ZIPs and tags the source commit. It rejects an existing tag and doesn't create version-bump commits.
+In GitHub Actions, select **Release**, choose `main`, and enter a new version such as `0.2.0` or `v0.2.0`. The workflow rejects existing tags. The `prepare` job sets the crate version in `Cargo.toml`, updates `Cargo.lock`, and shares both files with all five builds. If `demo/addons/kyber/plugin.cfg` exists, the workflow also updates its version.
 
-To assemble downloaded build artifacts locally, use Python 3.11 or later:
+After all builds and package checks pass, the workflow pushes the version changes to `main` and tags that commit when publishing both ZIPs. If the version files already match, it uses the current commit. If `main` advances during the build, start a new run from the latest commit.
+
+To assemble the downloaded artifacts locally, check out the release tag and use Python 3.11 or later. The version must match `Cargo.toml`.
 
 ```sh
-python3 scripts/package_release.py --staged staged --version v0.1.0
+python3 scripts/package_release.py --staged staged --version v0.2.0
 ```
 
 The `staged` directory must contain `addon-windows`, `addon-linux`, `addon-macos`, `addon-android`, and `addon-ios`, each holding the built addon contents. Output goes to `target/packages/release`. Mobile export still requires the platform SDK, Godot export templates, and signing configuration. For iOS, select the Mobile renderer and a physical arm64 device; the package doesn't contain simulator slices.

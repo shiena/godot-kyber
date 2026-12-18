@@ -28,15 +28,16 @@ mkdir -p "$framework"
 cp "target/aarch64-apple-ios/$profile/libgodot_kyber.dylib" "$framework/GodotKyber"
 install_name_tool -id '@rpath/GodotKyber.framework/GodotKyber' "$framework/GodotKyber"
 python3 - "$framework" <<'PY'
-import os, pathlib, plistlib, sys
+import os, pathlib, plistlib, sys, tomllib
 framework = pathlib.Path(sys.argv[1])
+version = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 with (framework / "Info.plist").open("wb") as output:
     plistlib.dump({
         "CFBundleExecutable": "GodotKyber",
         "CFBundleIdentifier": "org.godotengine.kyber.framework",
         "CFBundleName": "GodotKyber",
         "CFBundlePackageType": "FMWK",
-        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleShortVersionString": version.split("-", 1)[0],
         "CFBundleVersion": "1",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "MinimumOSVersion": os.environ["IPHONEOS_DEPLOYMENT_TARGET"],

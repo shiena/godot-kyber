@@ -23,13 +23,19 @@ BINARIES = {
 }
 
 
+def release_tag(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", version):
+        raise ValueError("Expected a release version such as 0.2.0 or 0.2.0-rc.1")
+    if any(part.isdigit() and part.startswith("0") and len(part) > 1 for part in version.replace("-", ".", 1).split(".")):
+        raise ValueError("Numeric version components cannot have leading zeros")
+    return "v" + version
+
+
 def version_for(root, requested=None):
     version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
-        raise ValueError("Invalid Cargo package version")
     if requested and requested.removeprefix("v") != version:
-        raise ValueError("Release version must match Cargo.toml; update the crate version first")
-    return "v" + version
+        raise ValueError("Release version does not match the prepared Cargo.toml")
+    return release_tag(version)
 
 
 def archive_tree(source, destination, prefix=""):

@@ -181,12 +181,14 @@ pwsh -File scripts/package.ps1
 
 リリースではアドオンのビルドとパッケージ生成を実行します。APK・IPA・デスクトップアプリのエクスポートや実機テストは実行しません。通常のCIでは既存のテストを継続します。バイナリの欠落、アーキテクチャの不一致、モック、チェックサムの不一致があればパッケージ生成を失敗させます。
 
-リリース前にクレートのバージョンとロックファイルを更新します。GitHub Actionsの［Release］を、`v0.1.0`のような一致するバージョンで実行します。全ビルドの成功後に2つのZIPを公開し、ビルド元のコミットへタグを付けます。既存タグは拒否し、バージョン更新のコミットは自動作成しません。
+GitHub Actionsの［Release］で`main`を選び、`0.2.0`または`v0.2.0`のように新しいバージョンを入力します。すでにタグがある場合は処理を中止します。`prepare`ジョブが`Cargo.toml`のクレートバージョンと`Cargo.lock`を更新し、5環境のビルドで同じファイルを使います。`demo/addons/kyber/plugin.cfg`がある場合は、そのバージョンも更新します。
 
-ダウンロードしたビルド成果物をローカルで集約する場合は、Python 3.11以降で実行します。
+すべてのビルドとパッケージの検証が成功すると、バージョンの変更を`main`にpushします。2つのZIPを公開するときに、そのコミットにタグを付けます。変更がなければ現在のコミットを使います。ビルド中に`main`が更新された場合は、最新のコミットから新たに実行してください。
+
+ダウンロードした成果物をローカルで集約する場合は、リリースタグをチェックアウトし、Python 3.11以降で実行します。`--version`には`Cargo.toml`と一致するバージョンを指定します。
 
 ```sh
-python3 scripts/package_release.py --staged staged --version v0.1.0
+python3 scripts/package_release.py --staged staged --version v0.2.0
 ```
 
 `staged`内には`addon-windows`、`addon-linux`、`addon-macos`、`addon-android`、`addon-ios`を用意します。それぞれにビルド済みアドオンの内容を配置します。出力先は`target/packages/release`です。モバイル向けのエクスポートには各SDK、Godotのエクスポートテンプレート、署名設定が別途必要です。iOSではMobileレンダラーとarm64実機を選択します。シミュレーター用バイナリは含みません。
