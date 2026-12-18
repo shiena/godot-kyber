@@ -7,6 +7,8 @@
 
 Download a ZIP from [GitHub Releases](https://github.com/shiena/godot-kyber/releases/latest).
 
+The GDScript examples on this site target the development build. For a release ZIP, see `docs/` under the [matching Git tag](https://github.com/shiena/godot-kyber/tags).
+
 | Package | Use it to |
 | --- | --- |
 | Addon-only ZIP | Add streaming to an existing Godot project |

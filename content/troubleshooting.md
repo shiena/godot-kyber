@@ -21,6 +21,10 @@ If the sender preview works, inspect **Received**, **Displayed**, and **Dropped*
 
 <!-- capture: file-receiver | Received video and status -->
 
+## The host connects but streaming does not start
+
+`connected` means the display list is available. Wait for `data_ready` before calling `start_stream()`. If the call returns `false`, check `session.get_last_error()`. After the request is accepted, watch for `stream_started` or `error_occurred`. See the [host example](../../docs/host.md#use-the-extension-from-gdscript).
+
 ## H.264 fails to start
 
 Try JPEG to isolate codec availability from connection problems. The receiver must have an H.264 decoder; codec negotiation and automatic switching to JPEG are not implemented.
@@ -31,7 +35,7 @@ Use **H.264 acceleration: Auto** first. **Hardware required** fails when hardwar
 
 ## Video plays but audio is missing
 
-Check that the file has an audio track and that output volume is audible. For a custom scene, connect `KyberAudioStream` to the same `KyberSession` as the video and assign it to an `AudioStreamPlayer`.
+Check the file's audio track, playback volume, and output bus. Only one player per session can consume audio. For separate audio playback, set `audio_enabled = false` on the `KyberVideoStream` and assign `session.create_audio_stream()` to the `AudioStreamPlayer`. For host audio, enable `KyberStreamConfig.audio_enabled` before calling `start_stream()`.
 
 For microphone input, check the OS permission and export settings. macOS and iOS require platform-specific configuration. Follow the [audio guide](../../docs/audio.md) rather than changing video settings.
 

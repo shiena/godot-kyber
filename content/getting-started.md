@@ -43,12 +43,16 @@ my-project/
 
 ## Choose a Godot API
 
+The GDScript examples on this site target the development build. For a release ZIP, see `docs/` under the [matching Git tag](https://github.com/shiena/godot-kyber/tags).
+
 | Task | Start here |
 | --- | --- |
-| Play received video | `VideoStreamPlayer` with `KyberVideoStream` |
+| Play received video | `KyberSession.create_video_stream()` → `VideoStreamPlayer` |
 | Share a connection and inspect its status | `KyberSession` |
-| Play received audio | `AudioStreamPlayer` with `KyberAudioStream` |
-| Send a Viewport | `KyberFileVideo.start_viewport_sender()` |
+| Play received audio | `KyberSession.create_audio_stream()` → `AudioStreamPlayer` |
+| Send a Viewport | `KyberMediaSender.start_viewport()` |
+| Connect to a Kyber host | `KyberSession.open()` |
+| Exchange binary packets | [`KyberDataStream`](../../docs/host.md#exchange-data-packets) |
 | Exchange Godot RPCs | `KyberMultiplayerPeer` |
 
 Read the [video guide](../../docs/video.md), [audio guide](../../docs/audio.md), and [RPC guide](../../docs/multiplayer.md) for complete examples and limits.

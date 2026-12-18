@@ -27,7 +27,7 @@ GUIDES = [
     ('extensions', 'Capture, input & clipboard', 'キャプチャー・入力・クリップボード', 'extensions'),
     ('multiplayer', 'Multiplayer RPC', 'マルチプレイヤーRPC', 'multiplayer'),
     ('connections', 'Connections & sessions', '接続とセッション管理', None),
-    ('host', 'Existing Kyber hosts', '既存Kyberホストへの接続', 'host'),
+    ('host', 'Kyber hosts & data streams', 'ホスト接続・データストリーム', 'host'),
     ('h264', 'H.264 & GPU acceleration', 'H.264・GPU処理', 'h264'),
     ('troubleshooting', 'Troubleshooting', 'トラブルシューティング', None),
     ('development', 'Build, test & distribute', 'ビルド・テスト・配布', 'development'),
@@ -153,10 +153,9 @@ def main():
 <div class="hero-visual" aria-label="Godot and Kyber integration diagram">
 <div class="identity"><img src="{asset('icon.svg')}" width="108" height="108" alt="godot-kyber"><div><strong>godot-kyber</strong><span>KyberSession</span></div></div>
 <div class="flow"><div><span class="flow-icon">▧</span><strong>Viewport</strong><small>{t('Capture', 'キャプチャー')}</small></div><span class="flow-line">⟶</span><div><span class="flow-icon blue">⇄</span><strong>Kyber</strong><small>KyProto / QUIC</small></div><span class="flow-line">⟶</span><div><span class="flow-icon">▷</span><strong>VideoStream</strong><small>{t('Play', '再生')}</small></div></div>
-<div class="code-card"><div class="code-title"><span>receiver.gd</span><span class="code-tag">GDScript</span></div><pre><code translate="no"><span class="code-purple">var</span> stream := <span class="code-blue">KyberVideoStream</span>.new()
-stream.set_session(session)
-<span class="code-green">$VideoStreamPlayer</span>.stream = stream
-<span class="code-green">$VideoStreamPlayer</span>.play()</code></pre><p class="code-context">{t("This example uses an already-connected KyberSession.", "この例では、接続済みのKyberSessionを使用します。")}</p></div></div></section>
+<div class="code-card"><div class="code-title"><span>receiver.gd</span><span class="code-tag">GDScript</span></div><pre><code translate="no"><span class="code-purple">var</span> video := session.create_video_stream()
+<span class="code-green">$VideoStreamPlayer</span>.stream = video
+<span class="code-green">$VideoStreamPlayer</span>.play()</code></pre><p class="code-context">{t("This example uses the development build and a KyberSession already receiving video.", "開発版で映像を受信中のKyberSessionを使った例です。")}</p></div></div></section>
 <figure class="demo-video" aria-labelledby="demo-video-caption">
 <div class="demo-video-placeholder" role="img" aria-label="{t('Video placeholder: Windows and macOS app recordings joined along a diagonal edge into one window.', '動画用プレースホルダー。WindowsとmacOSのアプリ録画を斜めの境界で分割し、1つのウインドウに合成します。')}">
 <div class="demo-window-title" aria-hidden="true"><span>godot-kyber</span><span>{t('Video streaming demo', '映像送受信デモ')}</span></div>
@@ -179,7 +178,7 @@ stream.set_session(session)
         for slug, en, ja, stem in GUIDES:
             if stem is None:
                 path = 'content/' + slug + ('_ja' if lang == 'ja' else '') + '.md'
-                text = (ROOT / path).read_text(encoding='utf-8-sig').replace('KyberViewportSender', 'KyberFileVideo.start_viewport_sender()')
+                text = (ROOT / path).read_text(encoding='utf-8-sig')
             else:
                 path = 'BINARY_LICENSE.md' if stem == 'BINARY_LICENSE' else 'docs/' + stem + ('_ja' if lang == 'ja' else '') + '.md'
                 override = ROOT / 'content' / pathlib.PurePosixPath(path).name

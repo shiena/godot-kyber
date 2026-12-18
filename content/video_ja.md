@@ -38,21 +38,21 @@ LAN内の別PCに送る場合は、送信側の待受IPを`0.0.0.0`、受信側�
 
 このデモのペイロードと接続手順はアプリ専用です。既存KyberホストのH.264配信とは互換ではありません。通信層は[SDK統合仕様](sdk.md)で固定したKyber公式ソースを使用しています。
 
-| `KyberFileVideo` API | 内容 |
+| `KyberMediaSender` API | 内容 |
 |---|---|
-| `start_sender(file, bind_ip, port, repeat)` | 絶対パスの動画を指定して待受を開始します。 |
+| `start_file(file, bind_ip, port, repeat)` | 絶対パスの動画を指定して待受を開始します。 |
 | `get_connection_code()` | 待受開始後にコードを返します。 |
-| `start_receiver(host, port, code)` | 送信側へ接続します。 |
 | `get_texture()` / `get_frame_count()` | 最新テクスチャ／表示フレーム数を返します。 |
 | `is_active()` / `has_failed()` / `get_status()` | 非同期処理の状態を返します。開始APIの`true`は要求の受付を意味します。 |
 | `stop()` | ワーカーを停止し、テクスチャとコードを消去します。 |
+
 <!-- capture: file-sender | 送信側のプレビュー -->
 
 <!-- capture: file-receiver | 受信側の再生画面 -->
 
 ## VideoStreamPlayerで映像を受信する
 
-`KyberVideoStream`はGodotの`VideoStream`を継承します。標準の`VideoStreamPlayer`へ設定して映像を受信できます。単独利用と、`KyberSession`を共有する利用方法があります。
+`KyberSession.create_video_stream()`で、標準の`VideoStreamPlayer`用に`KyberVideoStream`を作成します。
 
 ### 接続を共有して入力と詳細状態を扱う
 
@@ -66,8 +66,7 @@ func receive(host: String, port: int, connection_code: String) -> void:
     if not session.start_receiver(host, port, connection_code):
         $Status.text = session.get_last_error()
         return
-    var stream := KyberVideoStream.new()
-    stream.set_session(session)
+    var stream := session.create_video_stream()
     player.stream = stream
     player.play()
 
@@ -77,11 +76,11 @@ func _process(_delta: float) -> void:
         $Status.text += " | 表示は一時停止中"
 ```
 
-SDK受信では`KyberClient`と同じ引数で`session.connect_to_host()`を呼び出します。`connected`の通知後に`get_displays()`から対象を選択します。続いて`start_stream(display_id, width, height, bitrate, audio)`を呼び出し、動画リソースにセッションを設定します。`send_input_event()`を含む入力APIも同じ接続を使います。既存の`KyberClient`と`KyberFileVideo`のAPIは維持し、セッション内部でその実装を再利用しています。
+SDKホストに接続するときは`session.open(connection, password)`を呼び、`data_ready`を待ってから`session.start_stream(stream_config)`を呼びます。[ホスト設定とデータ通信](host_ja.md)を参照してください。
 
 | API | 用途 |
 |---|---|
-| `get_state()` | `DISCONNECTED`、`CONNECTING`、`CONNECTED`、`STARTING`、`STREAMING`、`FAILED`、`DEMO`、`FINISHED`、`RECONNECTING` |
+| `get_state()` | `DISCONNECTED`、`CONNECTING`、`CONNECTED`、`STARTING`、`STREAMING`、`STOPPING`、`FAILED`、`DEMO`、`FINISHED`、`RECONNECTING` |
 | `get_status()` / `get_last_error()` | 現在の詳細メッセージ／保持したエラー。ファイル転送の通信状態も取得可能 |
 | `get_statistics()` | `received_frames`、`dropped_frames`、`width`、`height`。受信数は受信ノードが取り出したフレーム数 |
 | `get_capabilities()` | 入力、ディスプレイ選択、シーク、Godot音声、ネイティブ音声要求の現在の対応状況 |
@@ -91,66 +90,26 @@ SDK受信では`KyberClient`と同じ引数で`session.connect_to_host()`を呼�
 
 セッションはプレイヤーとは独立して受信処理を進めます。一時停止はそのプレイヤーの表示だけを止め、受信、状態更新、入力操作は継続します。プレイヤーを停止・解放しても共有接続は切断しません。映像のみの場合は複数のプレイヤーで1つのセッションを共有し、それぞれ独立して一時停止できます。音声付きセッションでは、音声キューの読み出し先が1つのためプレイヤーは1つにします。複数箇所に表示する場合は、そのプレイヤーのテクスチャを共有します。利用終了時にはセッションを明示的に閉じます。シーンツリー全体を一時停止した場合は、通常のNodeと同じく`process_mode`に従います。
 
-`set_session()`は実行時専用で、ノード参照は`.tres`へ保存しません。プレイヤーへリソースを設定する前に呼び出します。共有時はセッションの接続設定を使い、リソース側のホスト・配信元設定は使いません。テクスチャと表示フレーム数は各プレイヤーが持ち、受信統計はセッションが管理します。受信フレームの分配にGPUからの画像読み戻しは行いません。
+プレイヤーごとにリソースを作成します。受信テクスチャと統計はセッションで管理します。各プレイヤーが処理したフレーム数はリソースの`get_frame_count()`で確認できます。
 
-`FINISHED`はファイル転送の正常終了を表します。認証の進捗は通信層から取得できる情報だけを扱い、再生状態から推測しません。表示を一時停止しても、受信状態やエラーを確認できます。動画ファイルの音声はGodotの動画プレイヤーから出力します。`get_capabilities().godot_audio`は`true`、`.native_audio_request`は`true`、`.seek`は`false`です。既存ホストへの`start_stream(..., true)`でOpus音声を要求します。
+`FINISHED`はファイル転送の正常終了を表します。`get_capabilities().seek`は`false`です。既存ホストには`KyberStreamConfig.audio_enabled`でOpus音声を要求します。
 
 ### Kyber SDKの自動再接続を有効にする
 
-`connect_to_host()`の前に`session.auto_reconnect = true`を設定します。既存ホスト向けデモにも、この設定があります。`KyberClient`を直接使う場合は、接続前に`set_auto_reconnect(true)`を呼びます。設定変更は次の接続から有効で、既定は無効です。
+`open()`の前に`connection.auto_reconnect = true`を設定します。再試行の進捗は`reconnecting(attempt, limit)`で確認できます。再接続するとデータ通信を開き直し、SDKから再開要求があれば直前の配信設定と最後に確認したビットレートで映像を復元します。開始後にリソースを編集しても復元用の設定は変わりません。
 
-ブリッジは公式SDKの`ConnectConfig.auto_reconnection`へ設定を渡します。固定SDKは接続喪失後、1秒間隔で最大10回の再接続を行います。成功すると試行回数をリセットします。回数と間隔はSDK内部の既定値であり、Godot側の設定項目ではありません。初回の接続失敗は、この仕組みでは再試行しません。Godot側に再試行タイマーやSDKクライアントを作り直す処理はありません。
-
-SDKの`Reconnecting`イベントを`RECONNECTING`と`get_reconnect_attempts()`へ反映します。共有プレイヤーは復旧中も有効な状態を維持します。`Reconnected`を受け取った際、SDKが`should_restart_streaming = true`を通知した場合だけ、最後に受け付けた配信設定を再要求します。`ReconnectionFailed`は`FAILED`になります。セッションを閉じるとネイティブクライアントを破棄し、SDKが保留中の処理をキャンセルします。共有プレイヤーの停止は表示だけを止めます。
-
-組み込みSDKの機能を利用します。SDKの自動再接続が有効な場合、`DataPlaneClosed`は接続中断として通知し、再接続前にクライアントを破棄しないようにしています。
-
-動画ファイル受信、RPC、単独動画リソースでは、この機能を有効にしていません。独自の動画ファイル通信は公式SDKホストへの接続ではないためです。テストでは同一のテスト用ハンドルからSDKイベントを模擬し、配信復元、最終的な失敗、キャンセルを検証します。固定SDKにブリッジを組み込んだ型チェックも実施済みです。実際のKyberホストでの再接続は未検証です。
-
-公式実装: [接続設定と再接続処理](https://gitlab.com/kyber/core/kyctl/-/blob/92c632f9e889917a34aaa7697fb88b4991054b1c/kyclient/src/lib.rs)。
-
-### 動画リソースを単独で使う
-
-```gdscript
-var stream := KyberVideoStream.new()
-stream.source = KyberVideoStream.FILE_TRANSFER
-stream.host = "127.0.0.1"
-stream.port = 4433
-stream.set_connection_code(connection_code)
-$VideoStreamPlayer.stream = stream
-$VideoStreamPlayer.play()
-# Pause presentation; resume at the latest received frame.
-$VideoStreamPlayer.paused = true
-$VideoStreamPlayer.paused = false
-```
-
-共有セッションを指定しない場合、接続は`VideoStreamPlayback`の実装が管理します。`stop()`で切断し、配信が終了するとプレイヤーの`finished`シグナルが発火します。停止後も最終フレームを保持します。表示を消すには`player.stream = null`を設定します。
-
-`player.get_video_texture()`は`TextureRect`、`Sprite2D`、3Dマテリアルに設定できます。再生中は同じテクスチャオブジェクトを更新します。更新を続けるには、プレイヤーをシーンツリー内に置きます。
-
-Inspectorでリソースを作成し、`ResourceSaver`で設定を`.tres`へ保存できます。認証情報はプレイヤーへリソースを設定する前に渡します。パスワードと接続コードは保存対象に含めません。設定はプレイヤーが再生インスタンスを生成するときにコピーします。設定変更後はリソースを再設定します。`get_last_error()`と`get_frame_count()`は最後に生成した再生インスタンスの状態を返すため、プレイヤーごとに別のリソースを使用します。
-
-| Source | 設定 |
-|---|---|
-| `FILE_TRANSFER` | `host`、`port`、`set_connection_code()`。動画ファイルデモのJPEG配信を受信 |
-| `KYBER_HOST` | `host`、`port`、`username`、`fingerprint`、`set_password()`。初期値では最初のディスプレイを選択（`display_id = -1`） |
-| `LOCAL_DEMO` | ネットワークを使わずに動くローカル映像 |
-
-`KYBER_HOST`では再生前に`width`、`height`、`bitrate`も設定できます。`KyberClient`と同じSDKブリッジを使います。テスト用SDKによる状態遷移を検証しています。実ホストでの受信は未検証です。
-
-ライブ受信のため長さは不明で、シークには対応しません。一時停止しても送信側は停止しません。映像のみの場合は最新フレームを保持します。音声付きのファイル受信では、音声の再生位置に合わせて映像を選びます。VideoStreamPlayerの音量と音声バスを利用できます。
+名前付きデータストリームは`data_ready`の後に改めて開きます。`close()`で再試行を中止できます。再試行が尽きると`connection_failed(reason)`が届き、`FAILED`になります。動画ファイルの受信とRPCは別の通信方式を使用します。テスト用SDKで再接続の通知を確認しています。実ホストとの相互運用は未検証です。
 
 ### Godotの入力イベントを転送する
 
-入力キャプチャ中の`_input()`から`KyberClient.send_input_event(event)`を呼び出します。キーボード、相対マウス移動、3ボタン、ホイール、標準ゲームパッドのボタン・軸に対応します。[拡張入力](extensions_ja.md#ホイールとゲームパッドを送る)を参照します。物理キーコードを優先し、未設定の場合は論理キーコードを使います。キーリピート、未対応キー、ホイールの解放、未対応のゲームパッド操作は`false`を返します。マウス移動量は整数へ丸め、SDKの符号付き16ビット範囲へ制限します。修飾キーは左側のHIDコードに変換します。
+入力キャプチャ中の`_input()`から`KyberSession.send_input_event(event)`を呼び出します。キーボード、相対マウス移動、3ボタン、ホイール、標準ゲームパッドのボタン・軸に対応します。[拡張入力](extensions_ja.md#ホイールとゲームパッドを送る)を参照します。物理キーコードを優先し、未設定の場合は論理キーコードを使います。キーリピート、未対応キー、ホイールの解放、未対応のゲームパッド操作は`false`を返します。マウス移動量は整数へ丸め、SDKの符号付き16ビット範囲へ制限します。修飾キーは左側のHIDコードに変換します。
 
 既存ホスト向けデモでは、このAPIとキャプチャ解除時のキー解放を使用します。変換表にないHIDコードは従来の`send_key()`で送信できます。`KyberSession`も同じ入力APIを提供し、`VideoStreamPlayer`と共有する接続へ入力を送信できます。
 
 ## メディア機能の確認
 
-`KyberSession`または`KyberFileVideo`の`get_media_capabilities()`で、`backend`、`h264_decode`、`file_video`、`h264_encode`、`audio_playback`、`file_audio`、`jpeg_receive`、`reason`を取得できます。
+`KyberSession`または`KyberMediaSender`の`get_media_capabilities()`で、`backend`、`h264_decode`、`file_video`、`h264_encode`、`audio_playback`、`file_audio`、`jpeg_receive`、`reason`を取得できます。
 `file_video`はシステムの動画読み込みAPIの利用可否を示します。`file_audio`はプラットフォーム用の音声読み込み実装があることを示し、コーデックの利用可否を保証しません。未対応のコーデックや不足したLinux音声プラグインは、ファイルを開く際に非同期エラーになります。
-既存コードは`start_sender()`の`ffmpeg`引数を削除します。ホストの音声も要求する場合は`audio = true`、映像だけの場合は`false`を指定します。
 
 ## 動画ファイルの音声
 
@@ -161,7 +120,7 @@ Opusは20 ms単位、128 kbit/sで送信します。静的リンクするため�
 音声バッファの調整と再生速度差の補正には、Kyberの`kyaudioreg`を利用します。
 
 `KyberVideoStream`は`VideoStreamPlayback.mix_audio()`にPCMを渡します。`VideoStreamPlayer`の音量、音声バス、一時停止を利用できます。
-低レベルの`KyberFileVideo`は、内部の`AudioStreamGenerator`と`AudioStreamPlayer`で音声を再生します。
+`KyberMediaSender`は内部の`AudioStreamGenerator`と`AudioStreamPlayer`でプレビュー音声を再生します。
 音声キューの読み出し先は1つです。1セッションに接続する動画プレイヤーは1つにします。
 
 受信側は、PCMの待機量とGodotが報告する出力遅延から音声の再生位置を推定します。この位置に合わせて映像を選択します。
@@ -172,7 +131,7 @@ Opusは20 ms単位、128 kbit/sで送信します。静的リンクするため�
 ファイル送受信プロトコルはリビジョン2です。新しい受信側はリビジョン1の映像専用送信にも対応します。古い受信側ではリビジョン2を受信できません。
 ファイルからの音声抽出はWindows・macOS・Linux・Android・iOSで実装しています。既存ホストのOpus音声受信も実装しています。実ホストとの相互運用は未検証です。音声バス・マイクのキャプチャ、`KyberAudioStream`、転送方式の選択は[ライブ音声](audio_ja.md)を参照してください。
 
-送信開始前に`KyberFileVideo.audio_enabled = false`を設定すると、映像のみを送信します。送信側OSが音声コーデックに対応しないファイルでも、映像のみの送信を選択できます。
+送信開始前に`KyberMediaSender.audio_enabled = false`を設定すると、映像のみを送信します。送信側OSが音声コーデックに対応しないファイルでも、映像のみの送信を選択できます。
 
 ## H.264
 

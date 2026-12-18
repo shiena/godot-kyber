@@ -21,6 +21,10 @@
 
 <!-- capture: file-receiver | 受信映像と状態表示 -->
 
+## ホストに接続できても配信が始まらない
+
+`connected`が届くと、画面の一覧を取得できます。`start_stream()`を呼ぶには`data_ready`を待ちます。戻り値が`false`なら`session.get_last_error()`を確認します。要求が受け付けられたら、`stream_started`または`error_occurred`を待ちます。[ホスト接続のコード例](../../docs/host_ja.md#gdscriptで使う)も参照してください。
+
 ## H.264で開始できない
 
 JPEGに切り替え、接続の問題とコーデックの問題を切り分けます。H.264を受信する側にはデコーダーが必要です。コーデックの自動交渉やJPEGへの自動切り替えは実装されていません。
@@ -31,7 +35,7 @@ JPEGに切り替え、接続の問題とコーデックの問題を切り分け�
 
 ## 映像は出るが音声が聞こえない
 
-動画ファイルに音声トラックがあることと、出力音量を確認します。独自のシーンでは、映像と同じ`KyberSession`に`KyberAudioStream`を接続し、`AudioStreamPlayer`へ設定します。
+動画ファイルに音声トラックがあることを確認し、音量と出力バスを確認します。1つのセッションで音声を再生できるプレイヤーは1つです。音声を別に再生する場合は、`KyberVideoStream`の`audio_enabled`を`false`にして、`session.create_audio_stream()`の戻り値を`AudioStreamPlayer`に設定します。既存ホストの音声を受信するには、`start_stream()`を呼ぶ前に`KyberStreamConfig.audio_enabled`を有効にします。
 
 マイク入力ではOSの権限とエクスポート設定を確認します。macOSとiOSにはプラットフォーム固有の設定が必要です。[音声ガイド](../../docs/audio_ja.md)に沿って確認します。
 

@@ -7,6 +7,8 @@
 
 [GitHub Releases](https://github.com/shiena/godot-kyber/releases/latest)からZIPをダウンロードします。
 
+このサイトのGDScript例は開発版向けです。配布版のZIPを使う場合は、[該当するタグ](https://github.com/shiena/godot-kyber/tags)の`docs/`を参照してください。
+
 | パッケージ | 用途 |
 | --- | --- |
 | アドオンのみのZIP | 既存のGodotプロジェクトに送受信機能を追加する |

@@ -56,8 +56,8 @@
     ]
   },
   "host": {
-    "en": "Connect to an existing Kyber host using the embedded SDK and configure the receiver from GDScript.",
-    "ja": "組み込みSDKで既存のKyberホストに接続し、GDScriptから受信を設定します。",
+    "en": "Connect over QUIC or WebSocket, control video and bitrate, and exchange binary packets with KyberDataStream.",
+    "ja": "QUICまたはWebSocketでホストに接続します。映像の開始・停止、ビットレートの変更、KyberDataStreamによるバイナリーデータの送受信を説明します。",
     "related": [
       "connections",
       "video",
@@ -119,8 +119,8 @@
     ]
   },
   "connections": {
-    "en": "Choose a connection type and manage shared playback, status, reconnection, and shutdown.",
-    "ja": "接続方式を選び、再生の共有、状態の確認、再接続、終了を管理します。",
+    "en": "Choose a connection type and track connection, data, and media states during playback and reconnection.",
+    "ja": "接続方式を選び、再生中や再接続時の接続状態、データ通信の準備状況、配信状態を確認します。",
     "related": [
       "video",
       "host",

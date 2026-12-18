@@ -7,14 +7,14 @@ This reference describes the embedded SDK, internal interfaces, and worker lifet
 
 ## Pinned sources
 
-The extension embeds the Kyber 0.29 SDK series.
+The extension embeds [Kyber SDK 0.30.0](https://gitlab.com/kyber/core/kysdk/-/tags/0.30.0).
 
 | Repository | Commit |
 |---|---|
-| kysdk | `ebca32a08f6488ea23750943ded52119efd584d6` |
-| kyctl | `92c632f9e889917a34aaa7697fb88b4991054b1c` |
+| kysdk | `2549fd582467261d77f8c1b46682616e30ca68f7` |
+| kyctl | `7bf6e1b7da378a7c807c12786ab965cd0cacb4a1` |
 
-The kysdk submodules pin kymux, kynput, and kyutil. `scripts/prepare_sdk.py` checks the versions and applies patches without duplicating changes on subsequent runs.
+The kysdk submodules pin kymedia, kymux, kynput, and kyutil. `scripts/prepare_sdk.py` checks the versions and applies patches without duplicating changes on subsequent runs.
 
 The build extracts playback event, listener, and window handle definitions from the pinned KyCtl commit. It checks source file hashes before extraction. It combines those definitions with the project's MIT-licensed adapters under `.deps/`, preserving upstream copyright and license notices. Run `python scripts/test_prepare_sdk.py` to validate generation.
 
@@ -47,7 +47,11 @@ File audio also uses platform media APIs. Linux uses GStreamer audio conversion 
 
 The build places `sdk/native_desktop.rs` in the SDK's Kymux media path. It receives compressed packets from the official video endpoint without VLC IPC.
 
-The official SDK handles connection setup, authentication, TLS, input transport, and automatic reconnection. After the SDK reports a successful reconnection, the Godot adapter requests the last streaming configuration again.
+The official SDK handles connection setup, authentication, TLS, input transport, and automatic reconnection. After `ControlPlaneConnected` or `Reconnected`, the adapter calls `start_data_plane()`. It waits for `DataPlaneOpened` before requesting video with `start_streaming(config, None)`. If the SDK requests a restart, the adapter restores the last accepted stream settings.
+
+`godot_connector()` clones the SDK's `DirectConnector` within the statically linked Rust code. `src/data_stream.rs` runs asynchronous I/O on a separate thread. Each stream queues up to 16 packets in each direction. A patch in `scripts/prepare_sdk.py` makes the `DataPacket` reader reject payloads larger than 64 KiB before allocating memory. Closing the data plane closes all named streams.
+
+The adapter matches SDK frame timestamps to texture updates by PTS. It uses the SDK clock offset to correct host timestamps and sends timing samples directly to `Mailbox`. See [performance statistics](extensions.md#read-performance-statistics).
 
 The native host path supports H.264 without rotation. Unsupported codecs or rotation produce an error. After a loss notification, the adapter resets the decoder and resumes at the next keyframe.
 
@@ -60,7 +64,7 @@ File streaming uses a separate path. Platform APIs read the file, then separate 
 | Function | Role |
 |---|---|
 | `kyclient_godot_create` | Accept configuration JSON and callbacks, then request a connection |
-| `kyclient_godot_start` | Request H.264 video and optional Opus audio; return `-3` when video decoding is unavailable |
+| `kyclient_godot_command` | Use the JSON commands in `sdk/commands.rs` to open the data plane, start or stop streaming, and change bitrate. Return `-3` when H.264 decoding is unavailable. |
 | `kyclient_godot_input` | Send keys, relative mouse motion, buttons, wheel events, and gamepad input |
 | `kyclient_godot_clipboard` | Set offered text and request text from the peer |
 | `kyclient_godot_destroy` | Stop the connection, wait for workers, and release resources |

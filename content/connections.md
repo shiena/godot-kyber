@@ -8,7 +8,7 @@
 | Remote application | Connection information | Entry point |
 | --- | --- | --- |
 | Addon file or Viewport sender | Address, port, connection code | `KyberSession.start_receiver()` |
-| Existing Kyber host | Address, port, Basic credentials, certificate settings | `KyberSession.connect_to_host()` or `KyberClient` |
+| Existing Kyber host | Address, port, Basic credentials, certificate settings | `KyberSession.open(connection, password)` |
 | Godot RPC peer | Address, port, RPC connection code | `KyberMultiplayerPeer` |
 
 These connections are not interchangeable. A file sender is not a complete Kyber host. Video and RPC demos use separate connection codes, even when they run on the same computer.
@@ -23,7 +23,7 @@ These steps describe a direct LAN connection. They do not configure internet rou
 
 ## Share a session between scene nodes
 
-Use `KyberSession` when playback and connection controls belong to different parts of the scene. Attach it to `KyberVideoStream` with `set_session()` before assigning the resource to a `VideoStreamPlayer`.
+Add a `KyberSession` node to the scene tree before opening a connection. Start the receiver once. For each `VideoStreamPlayer`, assign `session.create_video_stream()` to its `stream` property and call `play()`. Use `session.create_audio_stream()` for a separate `AudioStreamPlayer` and set `audio_enabled = false` on the video resource.
 
 The session owns the connection. The player controls presentation. Pausing a player freezes its image while the session continues receiving frames and updating status. Stopping a player does not close a shared session.
 
@@ -40,9 +40,21 @@ A start method returning `true` means the request was accepted. Use `get_state()
 | `FAILED` | Inspect the retained error and status |
 | `RECONNECTING` | The SDK host reconnection path is active |
 
+## Wait for the host to become ready
+
+For [an existing Kyber host](../../docs/host.md), use the property that matches the operation.
+
+| Property | Signal | Next step |
+| --- | --- | --- |
+| `connection_state` | `connected` | Call `get_displays()` and choose a display. |
+| `data_state` | `data_ready` | Call `start_stream(stream_config)` or [open a named data stream](../../docs/host.md#exchange-data-packets). |
+| `stream_state` | `stream_started` | Use `set_bitrate()` or `stop_stream()` to control playback at the host. |
+
+`stop_stream()` ends video and audio and closes named data streams. The session stays authenticated and reopens the data plane. Wait for the next `data_ready` before opening streams again. To start video only on the initial connection, connect the start handler with `CONNECT_ONE_SHOT`.
+
 ## Reconnect and stop
 
-For an existing host, set `session.auto_reconnect = true` before `connect_to_host()`. This uses Kyber SDK reconnection. File/Viewport and RPC connections do not use that automatic retry path.
+Set `connection.auto_reconnect = true` on the `KyberConnectionConfig` before calling `open()`. If the SDK requests a restart after reconnecting, the session restores the last accepted stream settings and the last confirmed bitrate. Reopen named data streams after `data_ready`. SDK retries apply only to host connections.
 
 A file/Viewport receiver can join again while the sender remains active, using the current connection code. After the sender restarts, obtain the new code. For the RPC demo, restart the server and reconnect with its new code.
 

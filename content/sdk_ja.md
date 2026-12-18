@@ -7,14 +7,14 @@
 
 ## 固定したソース
 
-Kyber 0.29系SDKを拡張へ組み込みます。
+[Kyber SDK 0.30.0](https://gitlab.com/kyber/core/kysdk/-/tags/0.30.0)を拡張へ組み込みます。
 
 | リポジトリ | コミット |
 |---|---|
-| kysdk | `ebca32a08f6488ea23750943ded52119efd584d6` |
-| kyctl | `92c632f9e889917a34aaa7697fb88b4991054b1c` |
+| kysdk | `2549fd582467261d77f8c1b46682616e30ca68f7` |
+| kyctl | `7bf6e1b7da378a7c807c12786ab965cd0cacb4a1` |
 
-kymux、kynput、kyutilはkysdkのサブモジュールで固定します。
+kymedia、kymux、kynput、kyutilはkysdkのサブモジュールで固定します。
 `prepare_sdk.py`はバージョンを確認してパッチを適用します。再実行しても変更は重複しません。
 再生イベント・リスナー・ウィンドウハンドルの定義は、KyCtlの固定コミットから抽出します。
 抽出前にファイルハッシュを確認し、独自のMITアダプターと組み合わせて`.deps/`内へ生成します。
@@ -46,11 +46,15 @@ LinuxはシステムのGStreamerを必要時に読み込み、H.264復号とフ�
 `sdk/native_desktop.rs`をSDKのKymuxメディア経路へ配置します。
 VLC向けのIPCを経由せず、公式SDKの映像エンドポイントから圧縮パケットを受け取ります。
 接続・認証・TLS・入力通信・自動再接続は公式SDKの処理を維持します。
-SDKから再接続成功の通知を受けたGodot側は、最後の配信設定を再要求します。
+`ControlPlaneConnected`または`Reconnected`の後に`start_data_plane()`を呼びます。`DataPlaneOpened`を受け取ってから、`start_streaming(config, None)`で映像を要求します。SDKの再開要求がある場合は最後の配信設定で復元します。
+
+`godot_connector()`は静的リンクしたRust側で`DirectConnector`を複製します。`src/data_stream.rs`は非同期処理を別スレッドで実行します。各ストリームのキューは送受信それぞれ16件です。`scripts/prepare_sdk.py`で`DataPacket`の読み取り処理に上限を設定し、64KiBを超えるデータはメモリーの割り当て前に拒否します。データ通信の終了時に全ストリームを閉じます。
+
+SDKのフレーム時刻とテクスチャ更新時刻はPTSで照合します。ホストの時刻はSDKの時刻差で補正します。計測行は制御イベントキューに入れず、`Mailbox`へ渡します。
 
 映像はH.264、回転なしに対応します。未対応のコーデックや回転はエラーとして通知します。
 欠落通知後はデコーダーをリセットし、次のキーフレームから再開します。
-動画ファイルデモは別経路です。OSでファイルを読み込み、JPEGまたはH.264映像とOpus音声を同一接続内の別々のKyProtoエンドポイントへ送ります。Viewport送信にはGodot音声バスまたはマイクの音声を追加できます。
+動画ファイルデモは別経路です。OSでファイルを読み込み、JPEGまたはH.264映像とOpus音声を同一接続内の別々のKyProtoエンドポイントへ送ります。Viewport送信では音声バスとマイクも利用できます。
 
 ## 内部ブリッジ
 
@@ -60,7 +64,7 @@ SDKから再接続成功の通知を受けたGodot側は、最後の配信設定
 | 関数 | 内容 |
 |---|---|
 | `kyclient_godot_create` | 設定JSONとコールバックを受け取り、接続を要求 |
-| `kyclient_godot_start` | H.264配信と任意のOpus音声を要求。映像を復号できない場合は`-3`を返す |
+| `kyclient_godot_command` | `sdk/commands.rs`のJSON形式でデータ通信の開始、配信の開始と停止、ビットレート変更を要求。H.264復号が利用できない場合は`-3`を返す |
 | `kyclient_godot_input` | キー、相対マウス移動、ボタン、ホイール、ゲームパッドを送信 |
 | `kyclient_godot_clipboard` | 提供するテキストの設定と相手のテキスト取得要求 |
 | `kyclient_godot_destroy` | 停止とワーカー終了を待って破棄 |

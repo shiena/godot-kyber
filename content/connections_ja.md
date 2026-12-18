@@ -8,7 +8,7 @@
 | 接続先 | 必要な情報 | 使用するAPI |
 | --- | --- | --- |
 | アドオンのファイル・Viewport送信側 | アドレス、ポート、接続コード | `KyberSession.start_receiver()` |
-| 既存のKyberホスト | アドレス、ポート、Basic認証情報、証明書設定 | `KyberSession.connect_to_host()`または`KyberClient` |
+| 既存のKyberホスト | アドレス、ポート、Basic認証情報、証明書設定 | `KyberSession.open(connection, password)` |
 | GodotのRPCピア | アドレス、ポート、RPC用の接続コード | `KyberMultiplayerPeer` |
 
 これらは異なる接続方式です。ファイル送信側は完全なKyberホストではありません。同じPCでも映像デモとRPCデモは別の接続コードを使用します。
@@ -23,7 +23,7 @@
 
 ## シーン内でセッションを共有する
 
-再生と接続操作を別々のノードで扱う場合は`KyberSession`を使用します。`KyberVideoStream`の`set_session()`で接続し、その後にリソースを`VideoStreamPlayer`へ設定します。
+接続前に`KyberSession`ノードをシーンツリーに追加します。受信を一度開始したら、各`VideoStreamPlayer`の`stream`に`session.create_video_stream()`の戻り値を設定し、`play()`を呼びます。音声を別の`AudioStreamPlayer`で再生する場合は、`session.create_audio_stream()`で音声リソースを作り、映像リソースの`audio_enabled`を`false`にします。
 
 接続はセッションが保持し、表示はプレイヤーが制御します。プレイヤーを一時停止しても、セッションはフレーム受信と状態更新を続けます。プレイヤーを停止しても、共有セッションの接続は終了しません。
 
@@ -40,9 +40,21 @@
 | `FAILED` | 保持されたエラーと状態メッセージを確認します |
 | `RECONNECTING` | SDKホストの再接続処理が動作しています |
 
+## ホストの準備が整うのを待つ
+
+[既存のKyberホスト](../../docs/host_ja.md)に接続するときは、操作に応じて次の状態を確認します。
+
+| プロパティ | シグナル | 次の操作 |
+| --- | --- | --- |
+| `connection_state` | `connected` | `get_displays()`で画面の一覧を取得し、表示する画面を選びます。 |
+| `data_state` | `data_ready` | `start_stream(stream_config)`で配信を開始するか、[データストリームを開きます](../../docs/host_ja.md#データストリームを使う)。 |
+| `stream_state` | `stream_started` | `set_bitrate()`でビットレートを変更したり、`stop_stream()`で配信を停止したりできます。 |
+
+`stop_stream()`を呼ぶと映像と音声が停止し、データストリームも閉じます。セッションは認証を維持したままデータ通信を再開します。再びストリームを開くには、次の`data_ready`を待ちます。初回の接続時だけ映像を自動で開始するには、開始処理を`CONNECT_ONE_SHOT`で接続します。
+
 ## 再接続と終了
 
-既存ホストでは、`connect_to_host()`の前に`session.auto_reconnect = true`を設定するとKyber SDKの自動再接続を使用します。ファイル・ViewportとRPCには、この自動再試行は適用されません。
+`open()`を呼ぶ前に`KyberConnectionConfig`の`auto_reconnect`を`true`にします。再接続後にSDKから再開要求があると、最後に受け付けた配信設定とホストが最後に確認したビットレートを復元します。データストリームは`data_ready`の後に開き直します。ファイル・ViewportとRPCはSDKの自動再接続の対象外です。
 
 ファイル・Viewportでは、送信側が動作中なら現在の接続コードで受信側を再接続できます。送信側を再起動した場合は新しいコードを取得します。RPCデモではサーバーを開始し直し、新しいコードで接続します。
 

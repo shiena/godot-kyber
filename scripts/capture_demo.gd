@@ -31,6 +31,9 @@ func _run() -> void:
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await process_frame
 	if kind == "host":
+		# Keep the leading digit visible with the desktop font and Mbps suffix.
+		for control in ui.find_children("*", "SpinBox", true, false):
+			control.custom_minimum_size.x = 120
 		await save_image("host-settings")
 		quit()
 		return

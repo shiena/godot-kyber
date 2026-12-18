@@ -43,12 +43,16 @@ my-project/
 
 ## GodotのAPIを選ぶ
 
+このサイトのGDScript例は開発版向けです。配布版のZIPを使う場合は、[該当するタグ](https://github.com/shiena/godot-kyber/tags)の`docs/`を参照してください。
+
 | やりたいこと | 使用するAPI |
 | --- | --- |
-| 受信映像の再生 | `VideoStreamPlayer`と`KyberVideoStream` |
+| 受信映像の再生 | `KyberSession.create_video_stream()` → `VideoStreamPlayer` |
 | 接続の共有・状態の確認 | `KyberSession` |
-| 受信音声の再生 | `AudioStreamPlayer`と`KyberAudioStream` |
-| Viewportの送信 | `KyberFileVideo.start_viewport_sender()` |
+| 受信音声の再生 | `KyberSession.create_audio_stream()` → `AudioStreamPlayer` |
+| Viewportの送信 | `KyberMediaSender.start_viewport()` |
+| 既存ホストへの接続 | `KyberSession.open()` |
+| バイナリーデータの送受信 | [`KyberDataStream`](../../docs/host_ja.md#データストリームを使う) |
 | GodotのRPC | `KyberMultiplayerPeer` |
 
 使い方と制限は、[映像ガイド](../../docs/video_ja.md)、[音声ガイド](../../docs/audio_ja.md)、[RPCガイド](../../docs/multiplayer_ja.md)を参照してください。
