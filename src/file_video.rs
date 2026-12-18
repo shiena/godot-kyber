@@ -320,7 +320,7 @@ async fn send(
                             if hardware {
                                 "Sending H.264 / GPU"
                             } else {
-                                "Sending H.264 / CPU"
+                                "Sending H.264 / CPU or platform default"
                             },
                         );
                         (packet.data, preview)

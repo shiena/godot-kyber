@@ -31,6 +31,18 @@ class PlayerGenerationTests(unittest.TestCase):
         self.assertEqual(output.read_text(encoding="utf-8"), prepare_sdk.generate_player(self.ctl))
         self.assertEqual(prepare_sdk.generate_player(self.ctl), prepare_sdk.generate_player(self.ctl))
 
+    def test_input_patches_are_repeatable_and_preserve_the_cbindgen_boundary(self):
+        edits = {}
+        prepare_sdk.prepare_input_sources(self.ctl.parent, edits)
+        for path, source in edits.items():
+            with self.subTest(file=path.name):
+                self.assertEqual(path.read_text(encoding="utf-8"), source)
+        mac = self.ctl.parent / "kynput/kynput/src/macos"
+        self.assertIn('/// cbindgen:ignore\n#[link(name = "CoreGraphics"', edits[mac / "host_keyboard_mouse.rs"])
+        self.assertNotIn("MaybeSendSync", edits[mac / "client_keyboard_mouse.rs"])
+        vigem = self.ctl.parent / "kynput/external/vigem-client/src"
+        self.assertNotIn('feature = "impl-default"', edits[vigem / "x360.rs"])
+
     def test_rejects_unreviewed_upstream_source(self):
         with patch.object(prepare_sdk, "git", return_value="unexpected-blob"):
             with self.assertRaisesRegex(RuntimeError, "Review SDK player extraction"):

@@ -33,6 +33,7 @@ fn main() {
         let mut build = cc::Build::new();
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
             println!("cargo:rerun-if-changed=src/ios_picker.mm");
+            build.flag("-Werror=unguarded-availability-new");
             build.file("src/ios_picker.mm");
             println!("cargo:rustc-link-lib=framework=UIKit");
             println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");

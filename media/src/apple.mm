@@ -29,6 +29,16 @@ template<class T> struct Ref {
     T value = nullptr;
     ~Ref() { if (value) CFRelease(value); }
 };
+static bool hardware_active(VTSessionRef session, CFStringRef key, int mode) {
+    if (!key) return false;
+    Ref<CFTypeRef> value;
+    OSStatus query = VTSessionCopyProperty(session, key, nullptr, &value.value);
+    if (mode == 2 || (query != noErr && query != kVTPropertyNotSupportedErr)) check(query);
+    bool hardware = value.value && CFEqual(value.value, kCFBooleanTrue);
+    if ((mode == 2 && !hardware) || (mode == 1 && hardware))
+        throw std::runtime_error("Requested H.264 acceleration is unavailable");
+    return hardware;
+}
 static void emit(CVPixelBufferRef image, CMTime time, Callback callback, void* user) {
     if (!image || CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_32BGRA)
         throw std::runtime_error("Invalid decoded pixel buffer");
@@ -115,16 +125,19 @@ struct Decoder {
         check(CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, 2, sets, sizes, 4, &format));
         NSDictionary* attributes = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
         VTDecompressionOutputCallbackRecord record{decoded, this};
-        NSDictionary* spec = @{
-            (id)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: @(mode != 1),
-            (id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @(mode == 2)};
+        NSDictionary* spec = nil;
+        CFStringRef hardware_key = nullptr;
+        if (@available(iOS 17.0, *)) {
+            spec = @{
+                (id)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: @(mode != 1),
+                (id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @(mode == 2)};
+            hardware_key = kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder;
+        } else if (mode != 0) {
+            throw std::runtime_error("H.264 decoder selection requires iOS 17.0 or later. Use Auto.");
+        }
         check(VTDecompressionSessionCreate(kCFAllocatorDefault, format, (__bridge CFDictionaryRef)spec,
             (__bridge CFDictionaryRef)attributes, &record, &session));
-        Ref<CFTypeRef> value;
-        OSStatus query = VTSessionCopyProperty(session, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, nullptr, &value.value);
-        if (mode == 2 || (query != noErr && query != kVTPropertyNotSupportedErr)) check(query);
-        hardware = value.value && CFEqual(value.value, kCFBooleanTrue);
-        if ((mode == 2 && !hardware) || (mode == 1 && hardware)) throw std::runtime_error("Requested H.264 acceleration is unavailable");
+        hardware = hardware_active(session, hardware_key, mode);
     }
     void push(const uint8_t* data, size_t len, int64_t pts, Callback callback, void* user) {
         if (!len || len > 16 * 1024 * 1024 || pts < 0) throw std::runtime_error("Invalid H.264 packet");

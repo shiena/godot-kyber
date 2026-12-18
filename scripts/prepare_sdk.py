@@ -7,6 +7,7 @@ import argparse
 import pathlib
 import os
 import subprocess
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SDK_REV = "2549fd582467261d77f8c1b46682616e30ca68f7"
@@ -33,6 +34,11 @@ def generate_player(ctl):
     # These boundaries are valid only for the exact blobs checked above.
     events = player[player.index("#[derive(Clone, Debug, PartialEq, Eq)]"):
                     player.index("#[allow(dead_code)]\nfn setup_vlc_logger")]
+    # Keep the SDK listener's exhaustive matches without inventing Godot events.
+    for variant in ("FrameSkipped", "FramePrepared", "FrameDisplayed", "AudioVolumeChanged", "AudioMuteChanged"):
+        events = replace_once(events, f"    {variant}",
+            '    #[expect(dead_code, reason = "Godot handles presentation and audio controls")]\n'
+            f"    {variant}")
     handles = window[window.index("#[derive(Clone, Copy, Debug)]"):
                      window.index("impl From<RawWindowHandle>")]
     handles = replace_once(handles, "pub enum WindowHandle {",
@@ -50,6 +56,47 @@ def replace_once(text, old, new):
     if text.count(old) != 1:
         raise RuntimeError(f"SDK source does not match the pinned version: {old[:80]}")
     return text.replace(old, new, 1)
+
+
+def prepare_input_sources(sdk, edits):
+    mac = sdk / "kynput/kynput/src/macos"
+    path = mac / "client_keyboard_mouse.rs"
+    content = replace_once(path.read_text(encoding="utf-8"),
+        "KeyboardKey, MaybeSendSync,\n    MouseMove,", "KeyboardKey,\n    MouseMove,")
+    # Rust 2024 requires explicit unsafe blocks in these three IOKit functions.
+    for name in ("input_value_cb", "create_matching_dict", "unsafe_run"):
+        start = content.index(" {\n", content.index(f"fn {name}(")) + 3
+        end = content.index("\n    }", start)
+        body = content[start:end]
+        if not body.startswith("        unsafe {\n"):
+            content = content[:start] + "        unsafe {\n" + textwrap.indent(body, "    ") + "\n        }" + content[end:]
+    edits[path] = content
+    path = mac / "host_keyboard_mouse.rs"
+    content = replace_once(path.read_text(encoding="utf-8"),
+        "CGEventTapLocation, CGEventType, CGMouseButton, ScrollEventUnit,", "CGEventTapLocation, ScrollEventUnit,")
+    content = replace_once(content, "fn inject_move(&mut self, event:", "fn inject_move(&mut self, _event:")
+    # cbindgen reads the annotation on the extern block before visiting its functions.
+    edits[path] = replace_once(content, "/// cbindgen:ignore",
+        '#[expect(unused_doc_comments, reason = "Required by cbindgen")]\n/// cbindgen:ignore')
+    path = mac / "pipeline_config.rs"
+    edits[path] = replace_once(path.read_text(encoding="utf-8"),
+        "builders: vec![Box::new(move |router|", "builders: vec![Box::new(move |_router|")
+
+    vigem = sdk / "kynput/external/vigem-client/src"
+    path = vigem / "x360.rs"
+    content = path.read_text(encoding="utf-8")
+    # The vendored STRUCT macro references a winapi feature this crate never defines.
+    marker = '        #[cfg(feature = "impl-default")]'
+    if marker in content:
+        start = content.index(marker)
+        content = content[:start] + content[content.index("    );", start):]
+    edits[path] = content
+    path = vigem / "ds4.rs"
+    content = path.read_text(encoding="utf-8")
+    for name in ("DS4Buttons", "DS4SpecialButtons"):
+        content = replace_once(content, f"pub struct {name}(",
+            f'pub struct {name}(#[expect(dead_code, reason = "Opaque button bitmask")] ')
+    edits[path] = content
 
 
 def main():
@@ -71,6 +118,7 @@ def main():
 
     # Prepare every edit first so a mismatched source cannot leave half a patch.
     edits = {}
+    prepare_input_sources(sdk, edits)
     # cbindgen invokes Cargo from inside the SDK. Its upstream patch must not
     # require the unused VLC submodule on a clean checkout.
     path = sdk / ".cargo/config.toml"
@@ -148,6 +196,10 @@ pub extern "C" fn kynput_get_external_client_config() -> Box<PipelineConfig> {
     path = ctl / "kyclient/src/platform/desktop/mod.rs"
     content = path.read_text(encoding="utf-8")
     edits[path] = content.replace('pub use kyvlcplayer as player;', 'pub mod player;')
+    path = ctl / "kyclient/src/platform/desktop/input_service.rs"
+    edits[path] = replace_once(path.read_text(encoding="utf-8"), "    pub fn stop(&mut self)",
+        '    #[expect(dead_code, reason = "Kymux drops the stream when the pipeline stops")]\n'
+        '    pub fn stop(&mut self)')
     edits[ctl / "kyclient/src/platform/desktop/player.rs"] = generate_player(ctl)
     edits[ctl / "kyclient/src/kymux_backend/godot_audio.rs"] = (ROOT / "sdk/audio_forward.rs").read_text(encoding="utf-8")
     # Keep upstream input/network lifecycle; replace only the media adapter.

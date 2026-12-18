@@ -11,9 +11,16 @@ struct Encoder {
     bool hardware = false;
     Encoder(uint32_t w, uint32_t h, uint32_t rate, uint32_t bitrate, int mode) : width(w), height(h), fps(rate) {
         try {
-            NSDictionary* spec = @{
-                (id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @(mode != 1),
-                (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @(mode == 2)};
+            NSDictionary* spec = nil;
+            CFStringRef hardware_key = nullptr;
+            if (@available(iOS 17.4, *)) {
+                spec = @{
+                    (id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @(mode != 1),
+                    (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @(mode == 2)};
+                hardware_key = kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder;
+            } else if (mode != 0) {
+                throw std::runtime_error("H.264 encoder selection requires iOS 17.4 or later. Use Auto.");
+            }
             NSDictionary* attrs = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
                 (id)kCVPixelBufferWidthKey: @(w), (id)kCVPixelBufferHeightKey: @(h),
                 (id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
@@ -32,11 +39,7 @@ struct Encoder {
                 if (status) throw std::runtime_error("VideoToolbox property " + std::string([key UTF8String]) + ": " + std::to_string(status));
             }
             check(VTCompressionSessionPrepareToEncodeFrames(session));
-            Ref<CFTypeRef> value;
-            OSStatus query = VTSessionCopyProperty(session, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, nullptr, &value.value);
-            if (mode == 2 || (query != noErr && query != kVTPropertyNotSupportedErr)) check(query);
-            hardware = value.value && CFEqual(value.value, kCFBooleanTrue);
-            if ((mode == 2 && !hardware) || (mode == 1 && hardware)) throw std::runtime_error("Requested H.264 acceleration is unavailable");
+            hardware = hardware_active(session, hardware_key, mode);
         } catch (...) { clear(); throw; }
     }
     void clear() {

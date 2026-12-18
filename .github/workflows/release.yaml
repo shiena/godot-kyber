@@ -106,9 +106,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.platform }}
+      # Keep digest checks but bypass the deprecated Node ZIP reader (actions/download-artifact#484).
       - uses: actions/download-artifact@v8
         with:
           name: version-commit
+          path: target/version-commit
+          skip-decompress: true
+      - name: Apply the release version
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m zipfile -e target/version-commit/* .
       - name: Install Linux dependencies
         if: matrix.platform == 'linux'
         run: sudo bash scripts/install_linux_deps.sh
@@ -153,11 +159,14 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: version-commit
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: addon-*
-          path: staged
+          path: target/release-input
+          skip-decompress: true
+      - name: Extract the verified release inputs
+        run: |
+          python3 -m zipfile -e target/release-input/version-commit/* .
+          for dir in target/release-input/addon-*; do
+            python3 -m zipfile -e "$dir"/* "staged/${dir##*/}"
+          done
       - name: Assemble addon and demo archives
         run: python3 scripts/package_release.py --staged staged --version "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v7
