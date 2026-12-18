@@ -67,10 +67,24 @@ async fn create_player(
             .ready()
             .await
             .map_err(|e| Error::KymuxReadyFailed { reason: e.0 })?;
-        let listener = MessageForwarder {
+        let listener = std::sync::Arc::new(MessageForwarder {
             message_sender: backend_config.msg_sender.clone(),
             metrics: metrics.cloned(),
+        });
+        let source_id = config.display_id;
+        let metric = move |listener: &MessageForwarder, pts, data| {
+            if listener.metrics.is_some()
+                && let Ok(ts) = kymux::kyproto::clock::now_micros()
+            {
+                listener.on_event(player::PlayerEvent::Metric {
+                    source_id,
+                    pts,
+                    ts,
+                    data,
+                });
+            }
         };
+        let receiver = listener.clone();
         let (send, mut receive) = tokio::sync::mpsc::channel::<types::AVPacket>(4);
         let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped = closing.clone();
@@ -116,12 +130,22 @@ async fn create_player(
                                 let pts_us = i64::try_from(packet.header.pts).map_err(|_| {
                                     kyber_media::MediaError("Invalid timestamp".into())
                                 })?;
+                                metric(
+                                    &listener,
+                                    packet.header.pts,
+                                    player::PlayerMetric::FrameDecoding,
+                                );
                                 for frame in decoder.decode(kyber_media::EncodedPacket {
                                     data: &packet.payload,
                                     pts_us,
                                     keyframe: packet.header.is_key,
                                 })? {
                                     if !stopped.load(std::sync::atomic::Ordering::Acquire) {
+                                        metric(
+                                            &listener,
+                                            frame.pts_us.max(0) as u64,
+                                            player::PlayerMetric::FrameDecoded,
+                                        );
                                         output.emit(frame);
                                     }
                                 }
@@ -150,6 +174,15 @@ async fn create_player(
             loop {
                 match protocol.recv().await {
                     Ok(Some(packet)) => {
+                        if let types::AVPacket::Media(media) = &packet
+                            && !media.header.is_config
+                        {
+                            metric(
+                                &receiver,
+                                media.header.pts,
+                                player::PlayerMetric::FrameReceived,
+                            );
+                        }
                         if send.send(packet).await.is_err() {
                             break;
                         }

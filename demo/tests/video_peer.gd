@@ -3,7 +3,7 @@
 
 extends SceneTree
 
-var video: KyberFileVideo
+var video: KyberMediaSender
 var player: VideoStreamPlayer
 var stream: KyberVideoStream
 var session: KyberSession
@@ -25,7 +25,7 @@ func _initialize() -> void:
 	port = int(args[2])
 	if args.size() == 5:
 		address = args[4]
-	video = KyberFileVideo.new()
+	video = KyberMediaSender.new()
 	root.add_child.call_deferred(video)
 	player = VideoStreamPlayer.new()
 	player.expand = true
@@ -34,7 +34,7 @@ func _initialize() -> void:
 	root.add_child.call_deferred(session)
 	begin = Time.get_ticks_msec()
 	if role == "sender":
-		started = video.start_sender(args[3], address, port, false)
+		started = video.start_file(args[3], address, port, false)
 		if not started:
 			_finish(false)
 
@@ -56,8 +56,7 @@ func _process(_delta: float) -> bool:
 			if not session.start_receiver(address, port, code):
 				_finish(false)
 				return false
-			stream = KyberVideoStream.new()
-			stream.set_session(session)
+			stream = session.create_video_stream()
 			player.stream = stream
 			player.play()
 			started = true

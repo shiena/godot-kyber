@@ -22,6 +22,8 @@ struct Session {
     reconnect: bool,
     failure: bool,
     runs: u32,
+    data_ready: bool,
+    timing: bool,
     clipboard_enabled: bool,
     clipboard_text: String,
 }
@@ -52,22 +54,67 @@ pub unsafe extern "C" fn kyclient_godot_create(
         reconnect,
         failure,
         runs: 0,
-        clipboard_enabled: config.contains("\"clipboard_enabled\":true"),
+        data_ready: false,
+        timing: config.contains("sdk-timing"),
+        clipboard_enabled: false,
         clipboard_text: String::new(),
     }))
     .cast()
 }
 
+impl Session {
+    fn emit(&self, event: serde_json::Value) {
+        let data = event.to_string();
+        unsafe { (self.event)(self.userdata as _, data.as_ptr(), data.len()) }
+    }
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn kyclient_godot_start(
+pub unsafe extern "C" fn kyclient_godot_command(
     handle: *mut c_void,
-    display: u32,
-    width: u32,
-    height: u32,
-    _: u32,
-    enable_audio: bool,
+    bytes: *const u8,
+    len: usize,
 ) -> i32 {
+    use super::Command;
+    use serde_json::json;
     let state = unsafe { &mut *handle.cast::<Session>() };
+    let Ok(command) = serde_json::from_slice(unsafe { std::slice::from_raw_parts(bytes, len) })
+    else {
+        return -1;
+    };
+    let stream = match command {
+        Command::OpenData { .. } => {
+            state.data_ready = true;
+            state.emit(json!({"kind":"data_ready"}));
+            return 0;
+        }
+        Command::Start(options) if state.data_ready => options,
+        Command::Stop => {
+            state.stop.store(true, Ordering::Release);
+            if let Some(worker) = state.worker.take() {
+                worker.join().unwrap();
+            }
+            state.data_ready = false;
+            state.emit(json!({"kind":"stream_stopped"}));
+            return 0;
+        }
+        Command::Bitrate(bitrate) if state.worker.is_some() => {
+            state.emit(json!({"kind":"bitrate","bitrate":bitrate}));
+            return 0;
+        }
+        _ => return -1,
+    };
+    state.clipboard_enabled = stream.clipboard;
+    state.clipboard_text.clear();
+    state.stop.store(false, Ordering::Release);
+    let (width, height) = if stream.width == 0 {
+        (640, 360)
+    } else {
+        (stream.width, stream.height)
+    };
+    let display = stream.display;
+    let enable_audio = stream.audio;
+    state.emit(json!({"kind":"bitrate","bitrate":stream.bitrate}));
     if display != 42 || (state.worker.is_some() && !(state.reconnect && state.runs == 1)) {
         return -1;
     }
@@ -77,6 +124,7 @@ pub unsafe extern "C" fn kyclient_godot_start(
     state.runs += 1;
     let reconnect = state.reconnect && state.runs == 1;
     let failure = state.failure;
+    let timing = state.timing;
     let (event, frame, audio, userdata, stop) = (
         state.event,
         state.frame,
@@ -162,6 +210,19 @@ pub unsafe extern "C" fn kyclient_godot_start(
                 sample_index += 960;
                 next_audio += std::time::Duration::from_millis(20);
             }
+            let pts = begin.elapsed().as_micros() as u64;
+            if timing {
+                let now = kyproto::clock::now_micros().unwrap();
+                let row = json!({"kind":"timing","timing":{
+                    "display":42,"pts":pts,"offset":250,
+                    "acquired":now-6000,"encoding":now-5500,"encoded":now-4500,
+                    "sent":now-4000,"received":now-2000,"decoding":now-1500,"decoded":now
+                }})
+                .to_string();
+                unsafe {
+                    event(userdata as _, row.as_ptr(), row.len());
+                }
+            }
             unsafe {
                 frame(
                     userdata as *mut c_void,
@@ -169,7 +230,7 @@ pub unsafe extern "C" fn kyclient_godot_start(
                     pixels.len(),
                     width,
                     height,
-                    begin.elapsed().as_micros() as u64,
+                    pts,
                 );
             }
             std::thread::sleep(std::time::Duration::from_millis(1));

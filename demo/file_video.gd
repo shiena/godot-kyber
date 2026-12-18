@@ -3,7 +3,7 @@
 
 extends Control
 
-var video: KyberFileVideo
+var video: KyberMediaSender
 var player: VideoStreamPlayer
 var stream: KyberVideoStream
 var session: KyberSession
@@ -29,7 +29,7 @@ var code_label: Label
 
 
 func _ready() -> void:
-	video = KyberFileVideo.new()
+	video = KyberMediaSender.new()
 	add_child(video)
 	session = KyberSession.new()
 	add_child(session)
@@ -224,12 +224,11 @@ func _start() -> void:
 		video.transport_mode = transport.selected
 		video.video_codec = codec.selected
 		video.acceleration = acceleration.selected
-		video.start_sender(file_path.text, address.text, int(port.value), repeat.button_pressed)
+		video.start_file(file_path.text, address.text, int(port.value), repeat.button_pressed)
 	else:
 		session.acceleration = acceleration.selected
 		session.start_receiver(address.text.strip_edges(), int(port.value), code.text.strip_edges())
-		stream = KyberVideoStream.new()
-		stream.set_session(session)
+		stream = session.create_video_stream()
 		player.stream = stream
 		player.play()
 

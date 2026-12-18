@@ -8,9 +8,9 @@
 ## Send a Viewport to multiple receivers
 
 ```gdscript
-var sender := KyberFileVideo.new()
+var sender := KyberMediaSender.new()
 add_child(sender)
-sender.start_viewport_sender($SubViewport, "0.0.0.0", 4433, 24)
+sender.start_viewport($SubViewport, "0.0.0.0", 4433, 24)
 ```
 
 Use **Viewport送受信** in the demo to send an animated scene. Set a SubViewport to `UPDATE_ALWAYS` when it isn't otherwise displayed. Capture requires a rendering display server; headless capture returns an error.
@@ -23,14 +23,14 @@ RPC remains limited to one remote peer. The video broadcast protocol is separate
 
 ## Read performance statistics
 
-Use `KyberFileVideo.get_performance_statistics()`, `KyberClient.get_performance_statistics()`, or `KyberSession.get_statistics().performance`.
+Use `KyberMediaSender.get_performance_statistics()`, or `KyberSession.get_statistics().performance`.
 
 | Measurement | Meaning |
 |---|---|
 | `capture` | Viewport readback and RGBA conversion |
-| `encode`, `decode` | CPU JPEG conversion/compression or decompression time |
+| `encode`, `decode` | Encoding and decoding durations for available stages |
 | `receive_interval` | Time between received video packets |
-| `decode_queue` | Time from receipt to starting JPEG decoding |
+| `decode_queue` | Time from receipt to starting video decoding |
 | `receive_to_ready` | Time from receipt to decoded RGBA availability |
 | `ready_interval` | Time between decoded or preview frames |
 | `queue` | Time from RGBA availability to consumption by Godot |
@@ -43,13 +43,13 @@ Each measurement has `available` and `samples`. Available measurements also have
 
 File/Viewport reception uses KyProto's `ClockSyncClientProtocol.sync_average(3)` and server `serve()` API. It updates the offset every 10 seconds. Initial synchronization and refresh attempts time out after five seconds. Failure ends the receive session. `clock_synchronized`, `clock_offset_ms`, and `clock_rtt_ms` describe the latest successful estimate. Network asymmetry affects accuracy.
 
-Viewport timestamps describe capture. File timestamps describe scheduled playback on the sender. `source_to_ready` includes encoding, transport, and decoding but excludes presentation. `end_to_end_latency_available` remains false. Clock synchronization doesn't guarantee frame-accurate simultaneous display across clients. Native-host playback doesn't yet apply a shared clock to presentation.
+Viewport timestamps describe capture. File timestamps describe scheduled playback on the sender. `source_to_ready` includes encoding, transport, and decoding but excludes presentation. For SDK hosts, `network` measures the interval from host send to client receipt. `end_to_end` measures host capture to the Godot texture update for the same PTS. It excludes physical display latency. `end_to_end_latency_available` requires a synchronized clock and matching timestamps. SDK rows can arrive about two seconds late. Missing values remain unavailable.
 
 The network reader drains packets independently of decoding. A slow decoder skips to the latest compressed frame. Frames already over 500 ms old before decoding are discarded using the synchronized clock. Receiver drop counts include skipped compressed frames and overwritten decoded frames.
 
 ## Forward wheel and gamepad input
 
-`KyberSession` and `KyberClient` accept `InputEventMouseButton`, `InputEventJoypadButton`, and `InputEventJoypadMotion` through `send_input_event(event)`.
+`KyberSession` accepts `InputEventMouseButton`, `InputEventJoypadButton`, and `InputEventJoypadMotion` through `send_input_event(event)`.
 
 - `send_mouse_wheel(dx, dy)`: finite values in −1..1; positive X is right, positive Y is down. Wheel releases are ignored.
 - `send_gamepad_button(device, button, pressed)`: device 0..31 and Godot standard button 0..14.
@@ -60,10 +60,10 @@ Call the disconnect method when `Input.joy_connection_changed` reports removal a
 
 ## Exchange text through Godot's clipboard
 
-Set `KyberSession.clipboard_enabled = true` before connecting. For `KyberClient`, call `set_clipboard_enabled(true)` before connecting. The default is false.
+Enable `input_enabled` and `clipboard_enabled` on `KyberStreamConfig` before starting video. Clipboard exchange defaults to off.
 
 ```gdscript
-session.clipboard_enabled = true
+stream_config.clipboard_enabled = true
 session.clipboard_text_received.connect(func(text): received_text.text = text)
 # Call these from explicit UI actions after starting the host stream.
 session.send_system_clipboard()
@@ -97,7 +97,7 @@ Attach `res://addons/kyber/input_relay.gd` to a Node. Call `send_input_event(eve
 
 For an official Kyber host, set `session` to a streaming `KyberSession`. The default `touch_as_mouse` converts the first finger's press/release to the left mouse button and its drag to relative movement, like a touchpad. Other fingers are ignored. This is not absolute positioning or native multitouch. Disable Godot's mouse-from-touch emulation when forwarding both mouse and touch events to avoid duplicate clicks.
 
-Kyber's existing rumble packets emit `gamepad_rumble_received(device, weak, strong, duration)` on `KyberClient` and `KyberSession`. Set the relay's `local_gamepad_device` to the controller ID sent to the host. Matching-device notifications emit `rumble_received`; enable `vibration_enabled` to apply them with `Input.start_joy_vibration()` and `stop_joy_vibration()`. Negative SDK durations use the upstream five-second fallback.
+Kyber's existing rumble packets emit `gamepad_rumble_received(device, weak, strong, duration)` on `KyberSession`. Set the relay's `local_gamepad_device` to the controller ID sent to the host. Matching-device notifications emit `rumble_received`; enable `vibration_enabled` to apply them with `Input.start_joy_vibration()` and `stop_joy_vibration()`. Negative SDK durations use the upstream five-second fallback.
 
 For Godot-to-Godot input, leave `session` unset. Connect `KyberMultiplayerPeer` as `multiplayer.multiplayer_peer`. Use the same relay node path on both peers and set `remote_peer_id` to the other peer (server: 2; client: 1). Zero disables RPC input.
 

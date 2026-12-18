@@ -12,6 +12,8 @@ use serde_json::json;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex, Once};
 
+include!("commands.rs");
+
 type EventCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize);
 type AudioCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> i32;
 type FrameCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, u32, u32, u64);
@@ -20,8 +22,6 @@ type FrameCallback = unsafe extern "C" fn(*mut c_void, *const u8, usize, u32, u3
 struct ConnectOptions {
     #[serde(default)]
     auto_reconnection: bool,
-    #[serde(default)]
-    clipboard_enabled: bool,
     host: String,
     port: u16,
     username: String,
@@ -81,9 +81,21 @@ impl crate::event_manager::EventSink for Sink {
             Event::DisplayListUpdated { displays: items } => {
                 json!({"kind": "displays", "displays": displays(items)})
             }
+            Event::DataPlaneOpened => json!({"kind":"data_ready"}),
+            Event::BitrateChanged { bitrate } => json!({"kind":"bitrate", "bitrate":bitrate}),
+            Event::StreamEvent(event) => match event {
+                kyctl_common::streams::StreamEvent::StreamRegistered(name) => {
+                    json!({"kind":"registered", "message":name})
+                }
+                kyctl_common::streams::StreamEvent::StreamUnregistered(name) => {
+                    json!({"kind":"unregistered", "message":name})
+                }
+            },
             Event::StreamingStarted => json!({"kind": "streaming"}),
             Event::StreamingStopped => json!({"kind": "stream_stopped"}),
-            Event::Stopped { .. } => json!({"kind": "stopped"}),
+            Event::Stopped { reason } => {
+                json!({"kind": "error","message":format!("Kyber stopped: {reason:?}")})
+            }
             Event::ControlPlaneConnectFailed { reason } => {
                 json!({"kind": "error", "message": format!("Connection failed: {reason:?}")})
             }
@@ -107,6 +119,7 @@ impl crate::event_manager::EventSink for Sink {
 
 #[derive(Default)]
 struct ClipboardState {
+    enabled: bool,
     offered: Option<String>,
     requested: bool,
 }
@@ -163,6 +176,9 @@ impl kynput_rs::HandlerConsumerInterface for ClipboardHandler {
 impl kynput_rs::ConsumerInterface for ClipboardHandler {
     fn consume(&self, packet: kynput_rs::Packet) {
         use kynput_rs::TextClipboard;
+        if !self.state.lock().is_ok_and(|state| state.enabled) {
+            return;
+        }
         let value = match TextClipboard::from_packet(&packet) {
             Some(TextClipboard::Changed) => json!({"kind":"clipboard_available"}),
             Some(TextClipboard::Text(text)) => {
@@ -209,7 +225,6 @@ pub struct GodotSession {
     client: crate::Client,
     pipeline: Pipeline,
     gamepads: Arc<Mutex<std::collections::BTreeSet<u32>>>,
-    clipboard_enabled: bool,
     clipboard: Arc<Mutex<ClipboardState>>,
     _clipboard_sink: Arc<Mutex<Option<kynput_rs::Consumer>>>,
     frame_callback: FrameCallback,
@@ -255,7 +270,18 @@ pub unsafe extern "C" fn kyclient_godot_create(
         if !options.fingerprint.is_empty() {
             config.set_tls_fingerprint(&options.fingerprint).ok()?;
         }
-        let client = crate::Client::new(config, false).ok()?;
+        let client = crate::Client::new(config, true).ok()?;
+        // Deliver completed SDK rows separately from the bounded control queue.
+        let target = userdata as usize;
+        client.set_frame_timestamps_callback(Some(Box::new(move |row| {
+            let data = json!({"kind":"timing", "timing":{
+                "display":row.source_id, "pts":row.pts, "offset":row.server_offset,
+                "acquired":row.get_compensated_acquired(), "encoding":row.get_compensated_encoding(),
+                "encoded":row.get_compensated_encoded(), "sent":row.get_compensated_sent(),
+                "received":row.received, "decoding":row.decoding, "decoded":row.decoded
+            }}).to_string();
+            unsafe { event(target as _, data.as_ptr(), data.len()); }
+        })));
         let started = Arc::new(Mutex::new(false));
         let gamepads = Arc::new(Mutex::new(Default::default()));
         client.get_event_manager().add_event_sink(Box::new(Sink {
@@ -276,7 +302,7 @@ pub unsafe extern "C" fn kyclient_godot_create(
             .ok()?;
         let clipboard = Arc::new(Mutex::new(ClipboardState::default()));
         let clipboard_sink = Arc::new(Mutex::new(Some(pipeline.get_input_sink())));
-        if options.clipboard_enabled {
+        {
             pipeline
                 .plug_handler(kynput_rs::create_handler_consumer_instance(Arc::new(
                     ClipboardHandler {
@@ -292,7 +318,6 @@ pub unsafe extern "C" fn kyclient_godot_create(
             client,
             pipeline,
             gamepads,
-            clipboard_enabled: options.clipboard_enabled,
             clipboard,
             _clipboard_sink: clipboard_sink,
             frame_callback: frame,
@@ -310,37 +335,101 @@ pub unsafe extern "C" fn kyclient_godot_create(
     }
 }
 
+/// # Safety
+/// The handle must be a live session returned by kyclient_godot_create.
+pub unsafe fn godot_connector(handle: *mut c_void) -> crate::streams::DirectConnector {
+    unsafe { &*handle.cast::<GodotSession>() }
+        .client
+        .connector()
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn kyclient_godot_start(
+pub unsafe extern "C" fn kyclient_godot_command(
     session: *mut GodotSession,
-    display: u32,
-    width: u32,
-    height: u32,
-    bitrate: u32,
-    audio: bool,
+    bytes: *const u8,
+    len: usize,
 ) -> i32 {
-    if !kyber_media::capabilities().h264_decode {
-        return -3;
-    }
-    if session.is_null()
-        || width == 0
-        || height == 0
-        || width > 4096
-        || height > 4096
-        || bitrate == 0
-    {
+    if session.is_null() || bytes.is_null() || len > 1024 {
         return -1;
     }
     let session = unsafe { &*session };
+    let Ok(command) = serde_json::from_slice(unsafe { std::slice::from_raw_parts(bytes, len) })
+    else {
+        return -1;
+    };
+    let result = match command {
+        Command::OpenData { websocket } => {
+            let protocol = if websocket {
+                crate::KymuxConfig::KyWebSocket
+            } else {
+                crate::KymuxConfig::KyProto
+            };
+            session
+                .client
+                .start_data_plane(crate::DataPlaneConfig::Kymux(protocol))
+        }
+        Command::Start(options) => return start(session, options),
+        Command::Stop => {
+            let _ = session.pipeline.flush_keys();
+            session.client.stop_streaming()
+        }
+        Command::Bitrate(value) if value > 0 => session.client.set_bitrate(value),
+        _ => return -1,
+    };
+    if result.is_ok() { 0 } else { -1 }
+}
+
+fn start(session: &GodotSession, options: StreamOptions) -> i32 {
+    let StreamOptions {
+        display,
+        width,
+        height,
+        bitrate,
+        video_protocol,
+        audio_protocol,
+        audio,
+        input,
+        clipboard,
+    } = options;
+    if !kyber_media::capabilities().h264_decode {
+        return -3;
+    }
+    if (width == 0) != (height == 0)
+        || width > 4096
+        || height > 4096
+        || bitrate == 0
+        || (clipboard && !input)
+    {
+        return -1;
+    }
+    let video_protocol = match video_protocol {
+        0 => crate::VideoProtocol::GopStream,
+        1 => crate::VideoProtocol::Reliable,
+        2 => crate::VideoProtocol::Unreliable,
+        3 => crate::VideoProtocol::UnreliableFec,
+        _ => return -1,
+    };
+    let audio_protocol = match audio_protocol {
+        0 => crate::AudioProtocol::Reliable,
+        1 => crate::AudioProtocol::Unreliable,
+        2 => crate::AudioProtocol::UnreliableFec,
+        _ => return -1,
+    };
     let Ok(mut started) = session.started.lock() else {
         return -1;
     };
     if *started {
         return -1;
     }
+    if let Ok(mut state) = session.clipboard.lock() {
+        *state = ClipboardState {
+            enabled: clipboard,
+            ..Default::default()
+        };
+    }
     let config = crate::StreamingSessionConfig {
-        video_protocol: crate::VideoProtocol::GopStream,
-        audio_protocol: crate::AudioProtocol::Reliable,
+        video_protocol,
+        audio_protocol,
         bitrate,
         video: vec![crate::VideoSessionConfig {
             display_id: display,
@@ -361,18 +450,13 @@ pub unsafe extern "C" fn kyclient_godot_start(
             },
         }],
         audio: audio.then_some(crate::AudioSessionConfig { audio_buffer: None }),
-        input: Some(crate::InputSessionConfig {
+        input: input.then(|| crate::InputSessionConfig {
             pipeline: session.pipeline.clone(),
             gamepad_force_xbox360: None,
-            clipboard: session.clipboard_enabled,
+            clipboard,
         }),
     };
-    let data_plane = crate::DataPlaneConfig::Kymux(crate::KymuxConfig::KyProto);
-    if session
-        .client
-        .start_streaming(config, Some(data_plane))
-        .is_err()
-    {
+    if session.client.start_streaming(config, None).is_err() {
         return -1;
     }
     *started = true;
@@ -536,12 +620,12 @@ pub unsafe extern "C" fn kyclient_godot_clipboard(
         return -1;
     }
     let session = unsafe { &*session };
-    if !session.clipboard_enabled {
-        return -1;
-    }
     let Ok(mut state) = session.clipboard.lock() else {
         return -1;
     };
+    if !state.enabled {
+        return -1;
+    }
     let event = match operation {
         0 => {
             if len > 60 * 1024 || text.is_null() {

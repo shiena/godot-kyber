@@ -7,7 +7,7 @@
 
 > [Kyber](https://kyber.tech/)の映像通信とマルチプレイヤーRPCをGodotへ統合するGDExtensionです。
 
-`KyberVideoStream`を設定すると、標準の`VideoStreamPlayer`で映像を受信できます。`KyberSession`ノードを追加すると、同じ接続で入力操作、詳細状態、統計を扱えます。`KyberMultiplayerPeer`はGodotのマルチプレイヤーAPIでRPCに利用できます。
+シーンに`KyberSession`を追加し、`session.create_video_stream()`を標準の`VideoStreamPlayer`に設定します。同じセッションで音声、入力、接続状態、統計を扱えます。セッションのAPIは[ホストの設定とデータストリーム](docs/host_ja.md)を参照してください。GodotのRPCには`KyberMultiplayerPeer`を使います。
 
 [デモプロジェクト](https://github.com/shiena/godot-kyber/tree/main/demo)には、動画ファイルの映像・音声送受信、Viewport送信、既存ホストからの受信、RPCチャットが含まれます。映像の縦横比を維持し、表示の一時停止とは別に通信状態を確認できます。
 

@@ -3,6 +3,8 @@
 
 extends GutTest
 
+const Fixture = preload("res://tests/fixture_config.gd")
+
 
 func test_native_media_capabilities_are_separate_from_connection_state() -> void:
 	var node := KyberSession.new()
@@ -16,17 +18,19 @@ func test_native_media_capabilities_are_separate_from_connection_state() -> void
 	assert_true(node.get_capabilities().native_audio_request)
 
 var session: KyberSession
+var reconnect := false
+var clipboard := false
 
 
 func _sdk_stream(host: String) -> VideoStreamPlayer:
-	assert_true(session.connect_to_host(host, 8080, "", "", ""))
-	assert_true(await wait_until(func(): return session.get_state() == KyberSession.CONNECTED, 2.0))
-	assert_true(session.start_stream(42, 64, 32, 1000000, false))
+	assert_true(session.open(Fixture.connection(host, 8080, reconnect), ""))
+	assert_true(await wait_until(func(): return session.data_state == KyberSession.DATA_READY, 2.0))
+	assert_true(session.start_stream(Fixture.stream(false, clipboard)))
 	return _player()
 
 
 func test_sdk_reconnect_events_restore_stream_on_same_handle() -> void:
-	session.auto_reconnect = true
+	reconnect = true
 	var player := await _sdk_stream("sdk-reconnect")
 	watch_signals(player)
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.RECONNECTING, 2.0))
@@ -39,7 +43,7 @@ func test_sdk_reconnect_events_restore_stream_on_same_handle() -> void:
 
 
 func test_sdk_reconnection_failure_is_terminal() -> void:
-	session.auto_reconnect = true
+	reconnect = true
 	var player := await _sdk_stream("sdk-reconnect-fail")
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.FAILED, 3.0))
 	assert_string_contains(session.get_last_error(), "ReconnectionFailed")
@@ -49,7 +53,7 @@ func test_sdk_reconnection_failure_is_terminal() -> void:
 
 
 func test_close_during_sdk_reconnect_prevents_restart() -> void:
-	session.auto_reconnect = true
+	reconnect = true
 	var player := await _sdk_stream("sdk-reconnect")
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.RECONNECTING, 2.0))
 	session.close()
@@ -59,7 +63,7 @@ func test_close_during_sdk_reconnect_prevents_restart() -> void:
 
 
 func test_sdk_reconnect_option_defaults_off() -> void:
-	assert_false(session.auto_reconnect)
+	assert_false(KyberConnectionConfig.new().auto_reconnect)
 	var player := await _sdk_stream("sdk-reconnect")
 	await wait_seconds(0.3)
 	assert_eq(session.get_reconnect_attempts(), 0)
@@ -67,6 +71,8 @@ func test_sdk_reconnect_option_defaults_off() -> void:
 
 
 func before_each() -> void:
+	reconnect = false
+	clipboard = false
 	session = KyberSession.new()
 	add_child_autofree(session)
 	watch_signals(session)
@@ -76,8 +82,7 @@ func _player() -> VideoStreamPlayer:
 	var player := VideoStreamPlayer.new()
 	player.expand = true
 	add_child_autofree(player)
-	var stream := KyberVideoStream.new()
-	stream.set_session(session)
+	var stream := session.create_video_stream()
 	player.stream = stream
 	player.play()
 	return player
@@ -113,11 +118,11 @@ func test_shared_players_pause_and_stop_without_closing_connection() -> void:
 
 
 func test_sdk_connection_supports_playback_and_input_together() -> void:
-	assert_true(session.connect_to_host("fixture", 8080, "", "", ""))
-	assert_true(await wait_until(func(): return session.get_state() == KyberSession.CONNECTED, 2.0))
+	assert_true(session.open(Fixture.connection("fixture", 8080), ""))
+	assert_true(await wait_until(func(): return session.data_state == KyberSession.DATA_READY, 2.0))
 	assert_eq(session.get_displays()[0].id, 42)
 	assert_true(session.get_capabilities().display_selection)
-	assert_true(session.start_stream(42, 64, 32, 1000000, false))
+	assert_true(session.start_stream(Fixture.stream(false, clipboard)))
 	var player := _player()
 	assert_true(await wait_until(func(): return player.stream.get_frame_count() >= 2, 2.0))
 	assert_eq(player.get_video_texture().get_width(), 64)
@@ -185,8 +190,7 @@ func test_removing_or_freeing_session_stops_shared_playback() -> void:
 	var transient := KyberSession.new()
 	add_child(transient)
 	transient.start_demo()
-	var stream := KyberVideoStream.new()
-	stream.set_session(transient)
+	var stream := transient.create_video_stream()
 	player.stream = stream
 	player.play()
 	transient.free()
@@ -202,8 +206,7 @@ func test_demo_preserves_aspect_ratio_and_reports_reception_while_paused() -> vo
 	add_child_autofree(scene)
 	scene._change_mode(1)
 	scene.session.start_demo()
-	scene.stream = KyberVideoStream.new()
-	scene.stream.set_session(scene.session)
+	scene.stream = scene.session.create_video_stream()
 	scene.player.stream = scene.stream
 	scene.player.play()
 	await wait_process_frames(4)
@@ -222,7 +225,7 @@ func test_demo_preserves_aspect_ratio_and_reports_reception_while_paused() -> vo
 func test_extended_input_and_clipboard_are_explicit() -> void:
 	assert_false(session.send_gamepad_button(0, JOY_BUTTON_A, true))
 	assert_false(session.send_system_clipboard())
-	session.clipboard_enabled = true
+	clipboard = true
 	await _sdk_stream("mock")
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.STREAMING, 2.0))
 	assert_true(session.send_mouse_wheel(0.25, -1.0))
@@ -257,7 +260,7 @@ func test_statistics_distinguish_unavailable_measurements() -> void:
 
 
 func test_clipboard_json_escaping_preserves_the_text_limit() -> void:
-	session.clipboard_enabled = true
+	clipboard = true
 	await _sdk_stream("mock")
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.STREAMING, 2.0))
 	var received: Array[String] = []
@@ -267,3 +270,18 @@ func test_clipboard_json_escaping_preserves_the_text_limit() -> void:
 	assert_true(session.request_clipboard_text())
 	assert_true(await wait_until(func(): return not received.is_empty(), 2.0))
 	assert_eq(received[0], text)
+
+
+func test_synced_metrics_end_at_the_uploaded_frame() -> void:
+	await _sdk_stream("sdk-timing")
+	assert_true(await wait_until(func(): return session.get_statistics().performance.end_to_end_latency_available, 2.0))
+	var performance: Dictionary = session.get_statistics().performance
+	assert_true(performance.clock_synchronized)
+	assert_eq(performance.encode.last_ms, 1.0)
+	assert_eq(performance.network.last_ms, 2.0)
+	assert_eq(performance.decode.last_ms, 1.5)
+	assert_gte(performance.end_to_end.p95_ms, 6.0)
+	assert_lte(performance.end_to_end.samples, session.get_frame_count())
+	assert_true(session.stop_stream())
+	assert_true(await wait_until(func(): return session.stream_state == KyberSession.IDLE, 2.0))
+	assert_false(session.get_statistics().performance.end_to_end_latency_available)

@@ -16,6 +16,22 @@ pub struct CpuOutput {
 }
 impl CpuOutput {
     pub fn emit(self, frame: kyber_media::VideoFrame) {
+        if self.width == 0 || (self.width, self.height) == (frame.width, frame.height) {
+            if frame.width > 4096 || frame.height > 4096 {
+                return self.fail("Original video exceeds 4096 pixels per axis");
+            }
+            unsafe {
+                (self.callback)(
+                    self.userdata as _,
+                    frame.rgba.as_ptr(),
+                    frame.rgba.len(),
+                    frame.width,
+                    frame.height,
+                    frame.pts_us.max(0) as u64,
+                );
+            }
+            return;
+        }
         let mut rgba = vec![0; (self.width * self.height * 4) as usize];
         for y in 0..self.height {
             for x in 0..self.width {

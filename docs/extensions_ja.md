@@ -8,9 +8,9 @@
 ## Viewportを複数の受信者へ送る
 
 ```gdscript
-var sender := KyberFileVideo.new()
+var sender := KyberMediaSender.new()
 add_child(sender)
-sender.start_viewport_sender($SubViewport, "0.0.0.0", 4433, 24)
+sender.start_viewport($SubViewport, "0.0.0.0", 4433, 24)
 ```
 
 デモの［Viewport送受信］で動くシーンを送信できます。画面に表示しないSubViewportは`UPDATE_ALWAYS`に設定します。描画用ディスプレイサーバーが必要です。ヘッドレスでのキャプチャはエラーを返します。
@@ -25,14 +25,14 @@ RPCは引き続き相手1台です。動画配信のプロトコルは公式Kybe
 
 ## 処理時間を調べる
 
-`KyberFileVideo.get_performance_statistics()`、`KyberClient.get_performance_statistics()`、`KyberSession.get_statistics().performance`で取得します。
+`KyberMediaSender.get_performance_statistics()`、`KyberSession.get_statistics().performance`で取得します。
 
 | 項目 | 意味 |
 |---|---|
 | `capture` | Viewportの読み戻しとRGBA変換 |
-| `encode`、`decode` | CPUでのJPEG変換・圧縮、または復号 |
+| `encode`、`decode` | 計測可能な映像の符号化・復号時間 |
 | `receive_interval` | 動画パケットの受信間隔 |
-| `decode_queue` | 受信からJPEG復号開始までの待ち時間 |
+| `decode_queue` | 受信から映像の復号開始までの待ち時間 |
 | `receive_to_ready` | 受信から復号済みRGBAが用意されるまでの時間 |
 | `ready_interval` | 復号済み映像またはプレビュー映像の生成間隔 |
 | `queue` | RGBA生成からGodotが取り出すまでの時間 |
@@ -45,13 +45,13 @@ RPCは引き続き相手1台です。動画配信のプロトコルは公式Kybe
 
 動画ファイル／Viewportでは、公式KyProtoの`ClockSyncClientProtocol.sync_average(3)`とサーバー側の`serve()`を使います。オフセットは10秒ごとに更新します。初回同期と更新の待ち時間は最大5秒で、失敗時は受信を終了します。`clock_synchronized`、`clock_offset_ms`、`clock_rtt_ms`は最後に成功した推定結果です。往路と復路の遅延差により誤差が生じます。
 
-ViewportのPTSは取得時刻、動画ファイルのPTSは送信側での再生予定時刻です。`source_to_ready`は圧縮・通信・復号を含みますが、画面表示は含みません。`end_to_end_latency_available`はfalseのままです。共通クロックがあっても、複数端末のフレーム単位の同時表示は保証しません。既存ホスト用の再生経路では、共通クロックに基づく表示制御は未実装です。
+ViewportのPTSは取得時刻、動画ファイルのPTSは送信側での再生予定時刻です。`source_to_ready`は圧縮・通信・復号を含みますが、画面表示は含みません。SDKホストでは`network`がホストの送信から受信まで、`end_to_end`が同じPTSのホストでの映像取得からGodotのテクスチャ更新までの時間を示します。モニターの表示遅延は含みません。時刻同期が完了し、対応する時刻が得られた場合に`end_to_end_latency_available`が`true`になります。SDKの測定値が約2秒遅れて届く場合があります。取得できない項目は未測定のままです。
 
 受信処理は復号を待たずにパケットを読み出します。復号が遅れた場合は圧縮済みの最新1枚へ進みます。同期時計で500ms以上古いと判定した映像は復号前に捨てます。受信側のドロップ数は、圧縮済み映像のスキップと復号済み映像の上書きを含みます。
 
 ## ホイールとゲームパッドを送る
 
-`KyberSession`と`KyberClient`の`send_input_event(event)`で、`InputEventMouseButton`、`InputEventJoypadButton`、`InputEventJoypadMotion`を渡せます。
+`KyberSession`の`send_input_event(event)`で、`InputEventMouseButton`、`InputEventJoypadButton`、`InputEventJoypadMotion`を渡せます。
 
 - `send_mouse_wheel(dx, dy)`: −1〜1の有限値を指定します。Xの正方向は右、Yの正方向は下です。ホイールの解放イベントは送りません。
 - `send_gamepad_button(device, button, pressed)`: デバイス番号0〜31、Godot標準ボタン0〜14を指定します。
@@ -62,10 +62,10 @@ ViewportのPTSは取得時刻、動画ファイルのPTSは送信側での再生
 
 ## Godotのクリップボードとテキストを交換する
 
-接続前に`KyberSession.clipboard_enabled = true`を設定します。`KyberClient`は接続前に`set_clipboard_enabled(true)`を呼びます。既定値はfalseです。
+配信開始前に`KyberStreamConfig`の`input_enabled`と`clipboard_enabled`を有効にします。クリップボード交換は既定で無効です。
 
 ```gdscript
-session.clipboard_enabled = true
+stream_config.clipboard_enabled = true
 session.clipboard_text_received.connect(func(text): received_text.text = text)
 # Call from explicit UI actions after starting the host stream.
 session.send_system_clipboard()
@@ -99,7 +99,7 @@ Nodeに`res://addons/kyber/input_relay.gd`を設定します。`_input()`また�
 
 公式Kyberホストを操作する場合は、`session`に配信中の`KyberSession`を設定します。既定の`touch_as_mouse`は、最初の指の押下と解放を左マウスボタンに変換します。ドラッグは相対マウス移動になります。タッチパッドと同じ操作で、絶対座標やマルチタッチではありません。ほかの指は無視します。タッチとマウスの両方を転送する場合は、Godotのタッチからマウスを生成する設定を無効にします。
 
-Kyber標準の振動パケットは、`KyberClient`と`KyberSession`の`gamepad_rumble_received(device, weak, strong, duration)`で通知します。リレーの`local_gamepad_device`には、ホストへ送ったコントローラーIDを指定します。一致する通知を`rumble_received`で伝えます。`vibration_enabled`を有効にすると、`Input.start_joy_vibration()`と`stop_joy_vibration()`で適用します。SDKの負の継続時間は、公式実装と同じ5秒として扱います。
+Kyber標準の振動パケットは、`KyberSession`の`gamepad_rumble_received(device, weak, strong, duration)`で通知します。リレーの`local_gamepad_device`には、ホストへ送ったコントローラーIDを指定します。一致する通知を`rumble_received`で伝えます。`vibration_enabled`を有効にすると、`Input.start_joy_vibration()`と`stop_joy_vibration()`で適用します。SDKの負の継続時間は、公式実装と同じ5秒として扱います。
 
 Godot間の入力では`session`を未設定にします。接続済みの`KyberMultiplayerPeer`を`multiplayer.multiplayer_peer`に設定します。両側のリレーノードのパスを一致させます。`remote_peer_id`は相手のIDです。サーバー側は2、クライアント側は1にします。0はRPC入力を無効にします。
 

@@ -121,15 +121,9 @@ pub struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn start(mode: Mode, frames: Arc<Mailbox>) -> Result<Self> {
-        Self::start_with_transport(mode, frames, Transport::Reliable)
-    }
-    pub fn start_with_transport(
-        mode: Mode,
-        frames: Arc<Mailbox>,
-        transport: Transport,
-    ) -> Result<Self> {
-        Self::start_with_video(mode, frames, transport, VideoOptions::default())
+        Self::start_with_video(mode, frames, Transport::Reliable, VideoOptions::default())
     }
     pub fn start_with_video(
         mode: Mode,

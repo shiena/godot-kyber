@@ -9,7 +9,7 @@ Run commands from the repository root. Paths in code examples are relative to th
 
 ## Embedded SDK
 
-The SDK and input library are statically linked into the extension. Windows decodes H.264 through Media Foundation. macOS and iOS use VideoToolbox; Android uses MediaCodec. Linux uses system GStreamer plugins. Existing-host Opus audio can be requested with `audio = true` and played through Godot. See [host audio](audio.md#receive-audio-from-an-existing-kyber-host). Copy the entire `addons/kyber` directory. No SDK installation, library path, or `PATH` change is required. See the [SDK integration specification](sdk.md) for build details.
+The SDK and input library are statically linked into the extension. Windows decodes H.264 through Media Foundation. macOS and iOS use VideoToolbox. Android uses MediaCodec. Linux uses system GStreamer plugins. Existing-host Opus audio can be requested with `audio_enabled = true` and played through Godot. See [host audio](audio.md#receive-audio-from-an-existing-kyber-host). Copy the entire `addons/kyber` directory. No SDK installation, library path, or `PATH` change is required. See the [SDK integration specification](sdk.md) for build details.
 
 ## Connect to an existing host
 
@@ -17,52 +17,80 @@ You need the Kyber host address and Basic authentication credentials. For a self
 
 1. Enter the hostname, username, and password. This demo uses port `8080`.
 2. For a self-signed certificate, enter its fingerprint.
-3. Click **接続** (Connect).
+3. Click **Connect**.
 
-The demo requests the first display at 1280×720 and 20 Mbps. Its audio checkbox controls whether host audio is requested. Connection details aren't saved to disk.
+The demo receives the first display at its original resolution and 20 Mbps. Use the buttons to stop and restart video or change the bitrate. To forward input, select the input checkbox and click the video. Press Esc or move focus away from the window to release capture.
 
-To forward input, enable the input checkbox and click the video. Press Esc or move focus away from the window to release capture. The demo uses `send_input_event()` for keyboard, mouse, wheel, and standard gamepad events. See [input and clipboard APIs](extensions.md).
 ## Use the extension from GDScript
+
+Add a `KyberSession` and a `VideoStreamPlayer` to the scene. Create both resources in the Inspector and fill in the host and username. Pass the password directly to `open()` to keep it out of the resource.
 
 ```gdscript
 extends Node
 
-@onready var receiver: KyberClient = $KyberClient
-@onready var screen: TextureRect = $TextureRect
+@export var connection: KyberConnectionConfig
+@export var stream: KyberStreamConfig
+@onready var session: KyberSession = $KyberSession
+@onready var player: VideoStreamPlayer = $VideoStreamPlayer
 
 func _ready() -> void:
-    receiver.connected.connect(_connected, CONNECT_DEFERRED)
-    receiver.frame_received.connect(_frame, CONNECT_DEFERRED)
-    receiver.error_occurred.connect(push_error, CONNECT_DEFERRED)
-    receiver.connect_to_host(
-        "stream.example.net", 8080,
-        OS.get_environment("KYBER_USERNAME"),
-        OS.get_environment("KYBER_PASSWORD"), ""
-    )
+    session.error_occurred.connect(push_error)
+    session.data_ready.connect(_start_video, CONNECT_ONE_SHOT)
+    session.open(connection, OS.get_environment("KYBER_PASSWORD"))
 
-func _connected() -> void:
-    var displays := receiver.get_displays()
-    if not displays.is_empty():
-        receiver.start_stream(displays[0].id, 1280, 720, 20000000, false)
-
-func _frame() -> void:
-    screen.texture = receiver.get_texture()
+func _start_video() -> void:
+    if session.start_stream(stream):
+        player.stream = session.create_video_stream()
+        player.play()
 ```
 
-Use `CONNECT_DEFERRED` when a signal handler calls back into the same Rust node. The return values of `connect_to_host()` and `start_stream()` indicate request acceptance. Use signals or `get_state()` to detect connection and streaming completion.
+A true return value from `open()` or `start_stream()` means the request was accepted. Wait for the corresponding signals for completion. The session defers signal delivery so handlers can call back into the session. Use `CONNECT_ONE_SHOT` for initial playback because `data_ready` also fires after stopping video and reconnecting.
 
-To display video in 3D, attach `demo/spatial_screen.gd` to a `MeshInstance3D` with a `PlaneMesh`. Set `client_path` to the `KyberClient` node.
+| Read-only property | States | Key signals |
+|---|---|---|
+| `connection_state` | `DISCONNECTED`, `CONNECTING`, `CONNECTED`, `RECONNECTING`, `FAILED` | `connected`, `reconnecting(attempt, limit)`, `connection_failed(reason)`, `disconnected` |
+| `data_state` | `DATA_CLOSED`, `DATA_OPENING`, `DATA_READY` | `data_ready` |
+| `stream_state` | `IDLE`, `STARTING`, `STREAMING`, `STOPPING` | `stream_started`, `stream_stopped` |
 
-| API | Description |
+Each property has a corresponding `_changed` signal. At `connected`, call `get_displays()` to read the `id`, `width`, and `height` of each display. Wait for `data_ready` before starting video or opening data streams.
+
+## Configure a connection and stream
+
+- Set `host`, `port` (default 8080), `username`, and `fingerprint` on `KyberConnectionConfig`. Choose `QUIC` (default) or `WEBSOCKET` for `transport`. Automatic reconnection defaults to off.
+- Set `KyberStreamConfig.display_id` to `AUTO` (first display) or a display ID. Set `output` to `ORIGINAL` (default) or `CUSTOM`. Custom output scales decoded frames locally to `width` and `height`. Each output dimension must be 1–4096 pixels.
+- Set `video_protocol` to `VIDEO_GOP_STREAM` (default), `VIDEO_RELIABLE`, `VIDEO_UNRELIABLE`, or `VIDEO_UNRELIABLE_FEC`. Set `audio_protocol` to `AUDIO_RELIABLE` (default), `AUDIO_UNRELIABLE`, or `AUDIO_UNRELIABLE_FEC`. Support depends on the host and transport.
+- `audio_enabled` and `input_enabled` default to true. `clipboard_enabled` defaults to false and requires input. See [input and clipboard](extensions.md).
+- Specify `bitrate` in bits per second. During streaming, call `session.set_bitrate(8000000)`. The host notification updates `session.bitrate` and triggers `bitrate_changed`.
+- `stop_stream()` stops video and audio. The SDK also tears down data connections, so the session reopens the data plane while keeping the authenticated connection. Call `close()` to disconnect completely. See [SDK reconnection](video.md#enable-kyber-sdk-reconnection).
+
+## Exchange data packets
+
+Video is optional. After `data_ready`, one participant calls `session.register_data_stream("game/telemetry")` and waits for `data_stream_registered`. Both participants open the same name and wait for `opened` before sending.
+
+```gdscript
+var telemetry: KyberDataStream
+
+func open_telemetry() -> void:
+    telemetry = session.open_data_stream("game/telemetry")
+    if telemetry == null:
+        return
+    telemetry.error_occurred.connect(push_error)
+    telemetry.packet_received.connect(func(packet: PackedByteArray): print(packet))
+    telemetry.opened.connect(func(): telemetry.send_packet(PackedByteArray([1, 2, 3])))
+```
+
+Call `list_data_streams()` and listen for `data_streams_listed(names)`. Use `unregister_data_stream(name)` and wait for `data_stream_unregistered(name)`. Listen for `data_streams_changed` to refresh the list and `data_stream_error(name, reason)` for asynchronous management errors.
+
+Use a `group/name` path up to 255 bytes with ASCII letters, digits, and `-_.` in each component. Each session supports 16 streams. `send_packet()` returns false if the stream isn't open, the queue is full, or the packet exceeds 64 KiB. Call `close()` to close a stream. If a video stop or reconnection triggers `closed`, open the required streams again after the next `data_ready`.
+
+## Display video and send input
+
+To use a `TextureRect`, assign `session.get_texture()` when `frame_received` fires. For 3D playback, set `client_path` in `demo/spatial_screen.gd` to the session.
+
+| Input API | Description |
 |---|---|
-| `connect_to_host(host, port, username, password, fingerprint)` | Uses the embedded SDK to request a connection, closing any existing connection. |
-| `start_stream(display_id, width, height, bitrate, audio)` | Requests a stream after connecting. Each output dimension must be 1–4096 pixels. |
-| `close()` | Stops the SDK and discards frames and textures. Waits for shutdown to finish. |
-| `get_texture()` | Returns the latest `ImageTexture`, or `null` before receiving a frame and after disconnecting. |
-| `get_displays()` | Returns an array of dictionaries containing `id`, `width`, and `height`. |
-| `get_received_frames()` / `get_dropped_frames()` | Returns the number of displayed frames / pending frames replaced by newer frames. |
 | `send_key(usage, pressed)` | Sends a USB HID Keyboard Usage ID. For example, A is `4`. |
 | `send_mouse_motion(dx, dy)` | Sends relative movement in the range -32768 to 32767. |
-| `send_mouse_button(button, pressed)` | Sends a button event: `0` = left, `1` = right, `2` = middle. |
+| `send_mouse_button(button, pressed)` | Send `0` for left, `1` for right, or `2` for middle. |
 
-Input methods returning `true` indicate local acceptance, not completion on the host. Enable official SDK reconnection before connecting with `set_auto_reconnect(true)`, or call `connect_to_host()` again manually. See [SDK reconnection](video.md#enable-kyber-sdk-reconnection).
+Input methods return true on local acceptance. Interoperability with a deployed Kyber host remains unverified.

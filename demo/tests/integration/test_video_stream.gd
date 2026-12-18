@@ -3,10 +3,12 @@
 
 extends GutTest
 
+const Fixture = preload("res://tests/fixture_config.gd")
+
 
 func test_texture_change_can_query_playback() -> void:
-	var resource := KyberVideoStream.new()
-	resource.source = KyberVideoStream.LOCAL_DEMO
+	session.start_demo()
+	var resource := session.create_video_stream()
 	var view := VideoStreamPlayer.new()
 	add_child_autofree(view)
 	view.stream = resource
@@ -23,6 +25,7 @@ func test_texture_change_can_query_playback() -> void:
 	queried.clear()
 	view.stop()
 
+var session: KyberSession
 var player: VideoStreamPlayer
 var stream: KyberVideoStream
 
@@ -31,7 +34,9 @@ func before_each() -> void:
 	player = VideoStreamPlayer.new()
 	player.expand = true
 	add_child_autofree(player)
-	stream = KyberVideoStream.new()
+	session = KyberSession.new()
+	add_child_autofree(session)
+	stream = session.create_video_stream()
 	watch_signals(player)
 
 
@@ -41,7 +46,7 @@ func after_each() -> void:
 
 
 func test_standard_player_pause_resume_and_stable_texture() -> void:
-	stream.source = KyberVideoStream.LOCAL_DEMO
+	session.start_demo()
 	player.stream = stream
 	player.play()
 	assert_true(await wait_until(func(): return stream.get_frame_count() >= 2, 2.0))
@@ -64,29 +69,26 @@ func test_standard_player_pause_resume_and_stable_texture() -> void:
 
 
 func test_resource_roundtrip_excludes_credentials() -> void:
-	stream.source = KyberVideoStream.LOCAL_DEMO
-	stream.host = "example.test"
-	stream.port = 1234
-	stream.set_password("secret-password-test")
-	stream.set_connection_code("secret-code-test")
+	var config := Fixture.connection("example.test", 1234)
+	config.transport = KyberConnectionConfig.WEBSOCKET
+	assert_true(session.open(config, "secret-password-test"))
 	var path := "user://kyber-stream-test.tres"
-	assert_eq(ResourceSaver.save(stream, path), OK)
+	assert_eq(ResourceSaver.save(config, path), OK)
 	var text := FileAccess.get_file_as_string(path)
 	assert_false(text.contains("secret-password-test"))
-	assert_false(text.contains("secret-code-test"))
-	var restored := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as KyberVideoStream
+	assert_false("password" in config)
+	var restored := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as KyberConnectionConfig
 	assert_not_null(restored)
 	assert_eq(restored.host, "example.test")
 	assert_eq(restored.port, 1234)
-	assert_eq(restored.source, KyberVideoStream.LOCAL_DEMO)
+	assert_eq(restored.transport, KyberConnectionConfig.WEBSOCKET)
 	DirAccess.remove_absolute(path)
 
 
 func test_sdk_fixture_plays_through_standard_player() -> void:
-	stream.source = KyberVideoStream.KYBER_HOST
-	stream.host = "fixture"
-	stream.width = 64
-	stream.height = 32
+	assert_true(session.open(Fixture.connection(), ""))
+	await session.data_ready
+	assert_true(session.start_stream(Fixture.stream()))
 	player.stream = stream
 	player.play()
 	assert_true(await wait_until(func(): return stream.get_frame_count() > 0, 3.0), stream.get_last_error())
@@ -96,7 +98,7 @@ func test_sdk_fixture_plays_through_standard_player() -> void:
 
 
 func test_invalid_configuration_fails_without_playing() -> void:
-	stream.port = 0
+	stream = KyberVideoStream.new()
 	player.stream = stream
 	player.play()
 	await wait_process_frames(2)
@@ -107,13 +109,13 @@ func test_invalid_configuration_fails_without_playing() -> void:
 func test_network_video_reaches_player_and_emits_finished() -> void:
 	var socket := PacketPeerUDP.new()
 	assert_eq(socket.bind(0, "127.0.0.1"), OK)
-	stream.port = socket.get_local_port()
+	var port := socket.get_local_port()
 	socket.close()
-	var sender := KyberFileVideo.new()
+	var sender := KyberMediaSender.new()
 	add_child_autofree(sender)
-	assert_true(sender.start_sender(ProjectSettings.globalize_path("res://tests/fixtures/video sample.mp4"), "127.0.0.1", stream.port, false))
+	assert_true(sender.start_file(ProjectSettings.globalize_path("res://tests/fixtures/video sample.mp4"), "127.0.0.1", port, false))
 	assert_true(await wait_until(func(): return not sender.get_connection_code().is_empty(), 5.0))
-	stream.set_connection_code(sender.get_connection_code())
+	assert_true(session.start_receiver("127.0.0.1", port, sender.get_connection_code()))
 	player.stream = stream
 	player.play()
 	assert_true(await wait_until(func(): return stream.get_frame_count() >= 2, 10.0), stream.get_last_error())

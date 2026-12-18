@@ -124,14 +124,17 @@ You can also use the **GUT** panel at the bottom of the editor. Add `res://tests
 | Tests | Count | Coverage |
 |---|---:|---|
 | Godot API | 8 | Initial state, local video, texture reuse, disconnect, errors, and input rejection |
-| Demo scenes | 2 | TextureRect and 3D material updates and clearing on disconnect |
-| SDK bridge integration | 8 | Connection events, pixel values, Godot input events, input ranges, five reconnects, and worker shutdown |
+| Demo scenes | 3 | TextureRect and 3D material updates and clearing on disconnect |
+| SDK bridge integration | 9 | Connection events, pixel values, Godot input events, input ranges, five reconnects, and worker shutdown |
 | Video file transfer | 5 | Pixel values over real QUIC, end of file, authentication rejection and reconnection, invalid settings, and mode switching |
 | Multiplayer peer | 4 | Packet routing and limits, SceneMultiplayer RPC, connection signals, authentication rejection, refusal, and shutdown |
 | Standard video player | 6 | Pause/resume, texture identity, resource persistence, credential exclusion, SDK fixture, validation, network pixels, and finished signal |
-| Shared session | 14 | Independent players, input on the same SDK connection, callback reentry, error recovery, node lifetime, detailed demo status, aspect ratio, SDK reconnect callbacks, stream restoration, cancellation, extended input, clipboard, and performance statistics |
+| Shared session | 15 | Independent players, input on the same SDK connection, callback reentry, error recovery, node lifetime, detailed demo status, aspect ratio, SDK reconnect callbacks, stream restoration, cancellation, extended input, clipboard, and performance statistics |
+| Data streams | 4 | Binary packets, registration, lifecycle, bitrate, and reconnect settings |
+| Extended input | 5 | Touch, rumble, validation, and peer authorization |
+| Audio | 8 | Capture, audio ownership, host playback, and reconnect |
 
-All 47 GUT tests passed on Godot 4.7.2. Video tests send an FFmpeg-generated red video over a real KyProto/QUIC connection and verify the received texture's pixels. After GUT, the script launches separate Godot processes to verify video transfer into `VideoStreamPlayer`, end-of-file handling, and RPC round trips. Reports are saved to `target/video-processes` and `target/rpc-processes`.
+The suite uses Godot 4.7.2. Video tests send an FFmpeg-generated red video over a real KyProto/QUIC connection and verify the received texture's pixels. After GUT, the script launches separate Godot processes to verify video transfer into `VideoStreamPlayer`, end-of-file handling, and RPC round trips. Reports are saved to `target/video-processes` and `target/rpc-processes`.
 
 SDK integration tests use a statically linked fixture in a separate `mock-sdk` build. They don't verify communication with an existing Kyber host. Missing fixtures or FFmpeg cause failures rather than skipped tests.
 
@@ -225,8 +228,6 @@ Install matching Windows export templates and run `pwsh -File scripts/test_expor
 The test checks SDK startup, native file decoding, and the absence of bundled codec DLLs. CI runs this before packaging.
 The package script checks the tested DLL hash. Copy the entire addon directory, including license notices.
 
-Migration: remove the first `library` argument from `connect_to_host()` and remove `KyberVideoStream.sdk_library` assignments.
-Remove the `ffmpeg` argument from `KyberFileVideo.start_sender()`. Set host streaming `audio` to `true` to receive Opus audio, or `false` for video only.
 The SDK still owns automatic reconnection.
 
 Godot polls `VideoStreamPlayback` from its audio thread even for silent video. The extension uses godot-rust's `experimental-threads` to serialize those queries.
@@ -317,7 +318,6 @@ Windows↔iPhone loop video was visually confirmed in both directions on the sam
 
 A subsequent Windows→iPhone timing check reproduced periodic stalls despite zero dropped frames. Moving JPEG encoding and decoding off the QUIC runtime thread resolved the visible stalls. In the captured samples, the maximum display interval fell from 1,300 ms to 187 ms; the 95th percentile fell from 267 ms to 50 ms. The corrected sample contained 489 display observations and no intervals above 200 ms. This is a short device check, not a latency guarantee. The shared change applies to all native platforms; this timing comparison covers Windows→iPhone only.
 
-
 ## Extended feature validation
 
 On November 22, 2026, Windows sent a rendered Viewport to a Mac and Steam Deck simultaneously. Both receivers displayed the scene. Pausing the Deck process left Mac reception running. Restarting the Deck receiver joined the active broadcast.
@@ -356,7 +356,7 @@ The final Linux suite passed formatting, Clippy, 22 Rust tests, 47 GUT tests, se
 
 ### Live audio and transport tests
 
-Desktop test scripts now run `scripts/test_live_audio.py` and audio/video process tests in all three transport modes. The live test generates a 44.1 kHz tone on a Godot bus and captures the receiver's output, exercises shared/standalone AudioStream resources, immediate stop/play, duplicate-consumer rejection, and an audio-only connection longer than the video inactivity timeout. No physical microphone is recorded.
+Desktop test scripts now run `scripts/test_live_audio.py` and audio/video process tests in all three transport modes. The live test generates a 44.1 kHz tone on a Godot bus and captures the receiver's output, exercises session-backed AudioStream resources, immediate stop/play, duplicate-consumer rejection, and an audio-only connection longer than the video inactivity timeout. No physical microphone is recorded.
 
 `python scripts/test_audio_processes.py --godot <executable> --transport 2 --drop-every 11` uses a local UDP relay to drop every eleventh downstream datagram after a two-second handshake window. The test checks video/audio output, looping, pause/resume, and estimated synchronization. It validates continued playback under that loss pattern, not recovery of every missing packet or physical audiovisual synchronization.
 

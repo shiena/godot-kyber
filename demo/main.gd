@@ -3,7 +3,11 @@
 
 extends Control
 
+@export var connection := KyberConnectionConfig.new()
+@export var stream := KyberStreamConfig.new()
 var client: KyberSession
+var start_on_ready := false
+var relay: KyberInputRelay
 var screen: TextureRect
 var status: Label
 var host: LineEdit
@@ -21,6 +25,9 @@ var clipboard_preview: LineEdit
 func _ready() -> void:
 	client = KyberSession.new()
 	add_child(client)
+	relay = KyberInputRelay.new()
+	relay.session = client
+	add_child(relay)
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
@@ -33,11 +40,11 @@ func _ready() -> void:
 	title.text = "Godot × Kyber  |  Video receiver"
 	title.add_theme_font_size_override("font_size", 26)
 	column.add_child(title)
-	host = _field(column, "Host name (port 8080)", OS.get_environment("KYBER_HOST"))
-	username = _field(column, "Username", OS.get_environment("KYBER_USERNAME"))
+	host = _field(column, "Host name (port %d)" % connection.port, OS.get_environment("KYBER_HOST") if OS.has_environment("KYBER_HOST") else connection.host)
+	username = _field(column, "Username", OS.get_environment("KYBER_USERNAME") if OS.has_environment("KYBER_USERNAME") else connection.username)
 	password = _field(column, "Password", "")
 	password.secret = true
-	fingerprint = _field(column, "Certificate fingerprint (leave blank to use system CAs)", "")
+	fingerprint = _field(column, "Certificate fingerprint (leave blank to use system CAs)", connection.fingerprint)
 	var buttons := HBoxContainer.new()
 	column.add_child(buttons)
 	_button(buttons, "Connect", _connect_host)
@@ -48,17 +55,33 @@ func _ready() -> void:
 	buttons.add_child(capture)
 	var reconnect := CheckBox.new()
 	reconnect.text = "Automatic reconnection (applies on next connection)"
-	reconnect.toggled.connect(func(enabled: bool): client.auto_reconnect = enabled)
+	reconnect.button_pressed = connection.auto_reconnect
+	reconnect.toggled.connect(func(enabled: bool): connection.auto_reconnect = enabled)
 	column.add_child(reconnect)
+	var media := HBoxContainer.new()
+	column.add_child(media)
+	_button(media, "Start video", _start_video)
+	_button(media, "Stop video", _stop_video)
+	var rate := SpinBox.new()
+	rate.min_value = 1
+	rate.max_value = 500
+	rate.value = stream.bitrate / 1000000.0
+	rate.suffix = "Mbps"
+	media.add_child(rate)
+	_button(media, "Apply bitrate", func():
+		stream.bitrate = int(rate.value * 1000000)
+		if client.stream_state == KyberSession.STREAMING:
+			client.set_bitrate(stream.bitrate))
 	host_audio = CheckBox.new()
 	host_audio.text = "Receive host audio (applies on next stream)"
-	host_audio.button_pressed = true
+	host_audio.button_pressed = stream.audio_enabled
 	column.add_child(host_audio)
 	audio_player = AudioStreamPlayer.new()
 	add_child(audio_player)
 	var clipboard_option := CheckBox.new()
-	clipboard_option.text = "Allow text clipboard exchange (applies on next connection)"
-	clipboard_option.toggled.connect(func(enabled: bool): client.clipboard_enabled = enabled)
+	clipboard_option.text = "Allow text clipboard exchange (applies on next stream)"
+	clipboard_option.button_pressed = stream.clipboard_enabled
+	clipboard_option.toggled.connect(func(enabled: bool): stream.clipboard_enabled = enabled)
 	column.add_child(clipboard_option)
 	var clipboard_row := HBoxContainer.new()
 	column.add_child(clipboard_row)
@@ -81,7 +104,7 @@ func _ready() -> void:
 	screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	screen.gui_input.connect(_screen_input)
 	column.add_child(screen)
-	client.connected.connect(_on_connected, CONNECT_DEFERRED)
+	client.data_ready.connect(_on_data_ready)
 	client.frame_received.connect(func(): screen.texture = client.get_texture(), CONNECT_DEFERRED)
 	client.disconnected.connect(func(): screen.texture = null, CONNECT_DEFERRED)
 	client.state_changed.connect(_on_state, CONNECT_DEFERRED)
@@ -106,36 +129,53 @@ func _button(parent: Node, text: String, action: Callable) -> void:
 
 func _connect_host() -> void:
 	_release_input()
-	client.connect_to_host(host.text, 8080, username.text, password.text, fingerprint.text)
+	audio_player.stop()
+	connection.host = host.text
+	connection.username = username.text
+	connection.fingerprint = fingerprint.text
+	start_on_ready = client.open(connection, password.text)
 	password.clear()
 
 
-func _on_connected() -> void:
-	var displays := client.get_displays()
-	if displays.is_empty():
-		status.text = "Connected, but no displays are available to stream."
-		return
-	if client.start_stream(displays[0].id, 1280, 720, 20000000, host_audio.button_pressed) and host_audio.button_pressed:
-		var audio := KyberAudioStream.new()
-		audio.set_session(client)
-		audio_player.stream = audio
+func _on_data_ready() -> void:
+	if start_on_ready and client.stream_state == KyberSession.IDLE:
+		start_on_ready = false
+		_start_video()
+
+
+func _start_video() -> void:
+	stream.audio_enabled = host_audio.button_pressed
+	if client.start_stream(stream) and stream.audio_enabled:
+		audio_player.stream = client.create_audio_stream()
 		audio_player.play()
 
 
+func _stop_video() -> void:
+	_release_input()
+	if client.stop_stream():
+		audio_player.stop()
+		screen.texture = null
+
+
 func _on_state(state: int) -> void:
-	status.text = ["Disconnected", "Connecting…", "Connected", "Starting stream…", "Receiving", "Error", "Local display demo (no network)", "Stopped", "Reconnecting through Kyber SDK…"][state]
-	if state != KyberClient.STREAMING:
+	status.text = ["Disconnected", "Connecting…", "Connected", "Starting stream…", "Receiving", "Error", "Local display demo (no network)", "Stopped", "Reconnecting through Kyber SDK…", "Stopping stream…"][state]
+	if state == KyberSession.FAILED:
+		status.text = client.get_last_error()
+		screen.texture = null
+		audio_player.stop()
+	if state != KyberSession.STREAMING:
 		_release_input()
 
 
 func _close() -> void:
+	start_on_ready = false
 	audio_player.stop()
 	_release_input()
 	client.close()
 
 
 func _screen_input(event: InputEvent) -> void:
-	if capture.button_pressed and client.get_state() == KyberClient.STREAMING:
+	if capture.button_pressed and client.stream_state == KyberSession.STREAMING:
 		if event is InputEventMouseButton and event.pressed:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			accept_event()
@@ -148,22 +188,22 @@ func _input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_ESCAPE:
 			_release_input()
 		elif not event.echo:
-			if client.send_input_event(event):
+			if relay.send_input_event(event):
 				if event.pressed:
 					pressed_keys[event.physical_keycode] = event.duplicate()
 				else:
 					pressed_keys.erase(event.physical_keycode)
 	elif event is InputEventJoypadButton or event is InputEventJoypadMotion:
-		client.send_input_event(event)
+		relay.send_input_event(event)
 	elif event is InputEventMouseMotion:
-		client.send_input_event(event)
+		relay.send_input_event(event)
 	elif event is InputEventMouseButton:
 		var mapping := {MOUSE_BUTTON_LEFT: 0, MOUSE_BUTTON_RIGHT: 1, MOUSE_BUTTON_MIDDLE: 2}
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
-			client.send_input_event(event)
+			relay.send_input_event(event)
 		elif mapping.has(event.button_index):
 			var button: int = mapping[event.button_index]
-			client.send_input_event(event)
+			relay.send_input_event(event)
 			if event.pressed:
 				pressed_buttons[button] = true
 			else:
@@ -172,12 +212,13 @@ func _input(event: InputEvent) -> void:
 
 
 func _release_input() -> void:
+	relay.reset_input()
 	for device in range(32):
 		client.send_gamepad_connection(device, false)
 	for key: int in pressed_keys:
 		var event: InputEventKey = pressed_keys[key]
 		event.pressed = false
-		client.send_input_event(event)
+		relay.send_input_event(event)
 	for button: int in pressed_buttons:
 		client.send_mouse_button(button, false)
 	pressed_keys.clear()

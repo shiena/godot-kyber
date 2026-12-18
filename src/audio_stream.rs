@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Godot AudioStream adapter for live Kyber audio, including spatial players.
-use crate::{
-    audio::PullOutput,
-    file_video::{Mode, Session},
-    frame::Mailbox,
-    session::KyberSession,
-};
+use crate::{audio::PullOutput, frame::Mailbox};
 use godot::{
     classes::{
         AudioServer, AudioStream, AudioStreamPlayback, AudioStreamPlaybackResampled, IAudioStream,
@@ -20,13 +15,8 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 
 #[derive(GodotClass)]
 #[class(tool, base=AudioStream)]
-struct KyberAudioStream {
+pub(crate) struct KyberAudioStream {
     base: Base<AudioStream>,
-    #[export]
-    host: GString,
-    #[export(range=(1.0,65535.0))]
-    port: i32,
-    code: String,
     shared: Option<Arc<Mailbox>>,
     error: Arc<Mutex<String>>,
 }
@@ -35,9 +25,6 @@ impl IAudioStream for KyberAudioStream {
     fn init(base: Base<AudioStream>) -> Self {
         Self {
             base,
-            host: "127.0.0.1".into(),
-            port: 4433,
-            code: String::new(),
             shared: None,
             error: Arc::default(),
         }
@@ -46,10 +33,7 @@ impl IAudioStream for KyberAudioStream {
         let mut playback = KyberAudioStreamPlayback::new_gd();
         {
             let mut p = playback.bind_mut();
-            p.host = self.host.to_string();
-            p.port = self.port;
-            p.code = self.code.clone();
-            p.shared = self.shared.is_some();
+            p.attached = self.shared.is_some();
             p.frames = self.shared.clone().unwrap_or_default();
             p.error = self.error.clone();
             p.latency =
@@ -69,16 +53,10 @@ impl IAudioStream for KyberAudioStream {
 }
 #[godot_api]
 impl KyberAudioStream {
-    #[func]
-    fn set_connection_code(&mut self, code: GString) {
-        self.code = code.to_string();
-    }
-    /// Call after starting the scene-owned receiver; no Godot nodes enter the mixer.
-    #[func]
-    fn set_session(&mut self, session: Option<Gd<KyberSession>>) {
-        self.shared = session
-            .filter(|s| s.is_instance_valid())
-            .and_then(|s| s.bind().audio_frames());
+    pub fn for_session(frames: Option<Arc<Mailbox>>) -> Gd<Self> {
+        let mut stream = Self::new_gd();
+        stream.bind_mut().shared = frames;
+        stream
     }
     #[func]
     fn get_last_error(&self) -> GString {
@@ -93,12 +71,8 @@ impl KyberAudioStream {
 #[class(base=AudioStreamPlaybackResampled)]
 struct KyberAudioStreamPlayback {
     base: Base<AudioStreamPlaybackResampled>,
-    host: String,
-    port: i32,
-    code: String,
     frames: Arc<Mailbox>,
-    shared: bool,
-    session: Option<Session>,
+    attached: bool,
     output: Option<PullOutput>,
     playing: bool,
     claimed: bool,
@@ -112,12 +86,8 @@ impl IAudioStreamPlaybackResampled for KyberAudioStreamPlayback {
     fn init(base: Base<AudioStreamPlaybackResampled>) -> Self {
         Self {
             base,
-            host: String::new(),
-            port: 4433,
-            code: String::new(),
             frames: Arc::default(),
-            shared: false,
-            session: None,
+            attached: false,
             output: None,
             playing: false,
             claimed: false,
@@ -130,34 +100,14 @@ impl IAudioStreamPlaybackResampled for KyberAudioStreamPlayback {
     fn start(&mut self, _from_pos: f64) {
         self.shutdown();
         self.error.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        if !self.shared {
-            self.frames = Arc::default();
+        if !self.attached || self.frames.closed.load(Ordering::Acquire) {
+            *self.error.lock().unwrap_or_else(|e| e.into_inner()) =
+                "Use create_audio_stream() on an active KyberSession".into();
+            return;
         }
         self.claim_wait = 0;
         self.claimed = !self.frames.audio.claimed.swap(true, Ordering::AcqRel);
         self.playing = true;
-        if !self.shared {
-            let result = if (1..=65535).contains(&self.port) {
-                Session::start(
-                    Mode::Receive {
-                        host: self.host.clone(),
-                        port: self.port as u16,
-                        code: self.code.clone(),
-                    },
-                    self.frames.clone(),
-                )
-            } else {
-                Err("Invalid audio port".into())
-            };
-            match result {
-                Ok(session) => self.session = Some(session),
-                Err(error) => {
-                    *self.error.lock().unwrap_or_else(|e| e.into_inner()) = error.to_string();
-                    self.shutdown();
-                    return;
-                }
-            }
-        }
         self.position = 0;
         self.output = Some(PullOutput::default());
         self.base_mut().begin_resample();
@@ -210,16 +160,6 @@ impl IAudioStreamPlaybackResampled for KyberAudioStreamPlayback {
                 return frame_count;
             }
         }
-        if let Some(session) = &self.session {
-            let state = session.status.lock().unwrap_or_else(|e| e.into_inner());
-            if state.failed {
-                *self.error.lock().unwrap_or_else(|e| e.into_inner()) = state.message.clone();
-                self.frames.audio.claimed.store(false, Ordering::Release);
-                self.claimed = false;
-                self.playing = false;
-                return 0;
-            }
-        }
         if self.frames.closed.load(Ordering::Acquire)
             && self
                 .output
@@ -245,7 +185,6 @@ impl KyberAudioStreamPlayback {
             self.claimed = false;
         }
         self.playing = false;
-        self.session.take();
         self.output.take();
     }
 }

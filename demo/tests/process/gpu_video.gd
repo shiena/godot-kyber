@@ -9,7 +9,7 @@ func _initialize() -> void:
 func _run() -> void:
     var args := OS.get_cmdline_user_args()
     var expect_gpu := args.size() > 0 and args[0] == "gpu"
-    var sender := KyberFileVideo.new()
+    var sender := KyberMediaSender.new()
     var receiver := KyberSession.new()
     var player := VideoStreamPlayer.new()
     var source := SubViewport.new()
@@ -28,7 +28,7 @@ func _run() -> void:
     sender.video_codec = 1
     sender.acceleration = 2
     receiver.acceleration = 2
-    if not sender.start_viewport_sender(source, "127.0.0.1", 14710, 24):
+    if not sender.start_viewport(source, "127.0.0.1", 14710, 24):
         push_error(sender.get_status())
         quit(1)
         return
@@ -43,8 +43,7 @@ func _run() -> void:
         var expected := Color.RED if cycle % 2 == 0 else Color.BLUE
         fill.color = expected
         receiver.start_receiver("127.0.0.1", 14710, sender.get_connection_code())
-        var stream := KyberVideoStream.new()
-        stream.set_session(receiver)
+        var stream := receiver.create_video_stream()
         player.stream = stream
         player.play()
         while stream.get_frame_count() < 30:

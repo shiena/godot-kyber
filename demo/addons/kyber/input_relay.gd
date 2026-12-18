@@ -9,7 +9,14 @@ extends Node
 signal input_received(event: InputEvent)
 signal rumble_received(device: int, weak: float, strong: float, duration: float)
 
-@export var session: KyberSession
+@export var session: KyberSession:
+	set(value):
+		if is_inside_tree():
+			reset_input()
+			_unbind_session()
+		session = value
+		if is_inside_tree():
+			_bind_session()
 ## Only this peer may deliver input or vibration. Zero disables RPC input.
 @export var remote_peer_id: int = 0
 @export var inject_received_input: bool = false
@@ -23,12 +30,20 @@ var _touches: Dictionary = {}
 var _buttons: Dictionary = {}
 var _vibrating: bool = false
 
-func _ready() -> void:
+func _enter_tree() -> void:
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
 	multiplayer.server_disconnected.connect(reset_input)
-	if session != null:
+	_bind_session()
+
+func _bind_session() -> void:
+	if is_instance_valid(session):
 		session.gamepad_rumble_received.connect(_receive_host_rumble)
-		session.state_changed.connect(_host_state_changed)
+		session.stream_state_changed.connect(_host_state_changed)
+
+func _unbind_session() -> void:
+	if is_instance_valid(session):
+		session.gamepad_rumble_received.disconnect(_receive_host_rumble)
+		session.stream_state_changed.disconnect(_host_state_changed)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_inside_tree():
@@ -36,6 +51,9 @@ func _notification(what: int) -> void:
 
 func _exit_tree() -> void:
 	reset_input()
+	_unbind_session()
+	multiplayer.peer_disconnected.disconnect(_peer_disconnected)
+	multiplayer.server_disconnected.disconnect(reset_input)
 
 ## Call from _input or _unhandled_input, not both.
 func send_input_event(event: InputEvent) -> bool:
@@ -43,7 +61,7 @@ func send_input_event(event: InputEvent) -> bool:
 		return false
 	if (event is InputEventScreenTouch or event is InputEventScreenDrag) and (event.index < 0 or event.index >= 32):
 		return false
-	if session != null:
+	if is_instance_valid(session):
 		if touch_as_mouse and event is InputEventScreenTouch:
 			if event.pressed and not event.canceled and _mouse_finger == -1:
 				if session.send_mouse_button(0, true):
@@ -164,7 +182,7 @@ func _apply_rumble(device: int, weak: float, strong: float, duration: float) -> 
 			_vibrating = true
 
 func _host_state_changed(state: int) -> void:
-	if state != 4:
+	if state != KyberSession.STREAMING:
 		reset_input()
 
 @rpc("any_peer", "call_remote", "reliable")

@@ -17,7 +17,7 @@ type Create = unsafe extern "C" fn(
     AudioCallback,
     Handle,
 ) -> Handle;
-type Start = unsafe extern "C" fn(Handle, u32, u32, u32, u32, bool) -> i32;
+include!("../sdk/commands.rs");
 type Input = unsafe extern "C" fn(Handle, u32, i32, i32, bool) -> i32;
 type Destroy = unsafe extern "C" fn(Handle);
 
@@ -29,7 +29,6 @@ pub const INPUT_WHEEL: u32 = 3;
 #[derive(Serialize)]
 pub struct Config {
     pub auto_reconnection: bool,
-    pub clipboard_enabled: bool,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -47,6 +46,9 @@ pub struct Display {
 #[derive(Debug, Deserialize)]
 pub struct Event {
     pub kind: String,
+    timing: Option<crate::statistics::FrameTiming>,
+    #[serde(default)]
+    pub bitrate: u32,
     #[serde(default)]
     pub device: i32,
     #[serde(default)]
@@ -81,9 +83,14 @@ unsafe extern "C" fn on_event(userdata: Handle, data: *const u8, len: usize) {
     }
     let state = unsafe { &*userdata.cast::<Callbacks>() };
     let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-    if let Ok(event) = serde_json::from_slice(bytes)
-        && state.events.try_send(event).is_err()
-    {
+    let Ok(event) = serde_json::from_slice::<Event>(bytes) else {
+        return;
+    };
+    if let Some(timing) = event.timing {
+        state.frames.host_timing(timing);
+        return;
+    }
+    if state.events.try_send(event).is_err() {
         state
             .overflow
             .store(true, std::sync::atomic::Ordering::Release);
@@ -153,7 +160,6 @@ unsafe extern "C" fn on_audio(userdata: Handle, data: *const u8, len: usize) -> 
 
 pub struct Session {
     handle: Handle,
-    start: Start,
     input: Input,
     destroy: Destroy,
     callbacks: Box<Callbacks>,
@@ -170,7 +176,6 @@ impl Session {
         // Both implementations are linked at build time, never loaded from user paths.
         unsafe {
             let create: Create = linked::kyclient_godot_create;
-            let start: Start = linked::kyclient_godot_start;
             let input: Input = linked::kyclient_godot_input;
             let destroy: Destroy = linked::kyclient_godot_destroy;
             let (sender, events) = mpsc::sync_channel(128);
@@ -192,7 +197,6 @@ impl Session {
             }
             Ok(Self {
                 handle,
-                start,
                 input,
                 destroy,
                 callbacks,
@@ -209,7 +213,9 @@ impl Session {
         {
             return vec![Event {
                 kind: "error".into(),
+                timing: None,
                 device: 0,
+                bitrate: 0,
                 strong: 0,
                 weak: 0,
                 duration_ms: 0,
@@ -223,20 +229,15 @@ impl Session {
         self.events.try_iter().take(128).collect()
     }
 
-    pub fn start(
-        &self,
-        display: u32,
-        width: u32,
-        height: u32,
-        bitrate: u32,
-        audio: bool,
-    ) -> Result<(), String> {
-        frame_size(width, height)
-            .ok_or("Output size must be between 1 and 4096 pixels per axis")?;
-        if bitrate == 0 {
-            return Err("Bitrate must be positive".into());
-        }
-        match unsafe { (self.start)(self.handle, display, width, height, bitrate, audio) } {
+    #[cfg(feature = "native-sdk")]
+    pub fn connector(&self) -> kyclient::streams::DirectConnector {
+        // The connector owns cloned channels, never the borrowed C handle.
+        unsafe { kyclient::capi::godot_bridge::godot_connector(self.handle) }
+    }
+
+    pub fn command(&self, command: Command) -> Result<(), String> {
+        let bytes = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
+        match unsafe { linked::kyclient_godot_command(self.handle, bytes.as_ptr(), bytes.len()) } {
             0 => {}
             -3 => {
                 return Err(format!(
@@ -244,7 +245,7 @@ impl Session {
                     kyber_media::capabilities().reason
                 ));
             }
-            _ => return Err("Kyber rejected the stream configuration".into()),
+            _ => return Err("Kyber rejected the session command".into()),
         }
         Ok(())
     }
@@ -291,14 +292,7 @@ mod linked {
             audio: AudioCallback,
             userdata: Handle,
         ) -> Handle;
-        pub fn kyclient_godot_start(
-            handle: Handle,
-            display: u32,
-            width: u32,
-            height: u32,
-            bitrate: u32,
-            audio: bool,
-        ) -> i32;
+        pub fn kyclient_godot_command(handle: Handle, bytes: *const u8, len: usize) -> i32;
         pub fn kyclient_godot_input(
             handle: Handle,
             kind: u32,

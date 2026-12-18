@@ -37,8 +37,16 @@ pub struct Mailbox {
     pub closed: std::sync::atomic::AtomicBool,
     pub audio: crate::audio::AudioMailbox,
     scheduled: Mutex<std::collections::VecDeque<(u64, Frame)>>,
-    inner: Mutex<(Option<Frame>, u64, Option<Instant>)>,
+    inner: Mutex<Pending>,
     timing: Mutex<Timing>,
+}
+
+#[derive(Default)]
+struct Pending {
+    frame: Option<Frame>,
+    dropped: u64,
+    ready: Option<Instant>,
+    pts: Option<u64>,
 }
 
 #[derive(Default)]
@@ -47,11 +55,47 @@ struct Timing {
     ready: Option<Instant>,
     displayed: Option<Instant>,
     clock_offset_us: Option<i64>,
-    clock_rtt_us: i64,
+    clock_rtt_us: Option<i64>,
+    display: Option<u32>,
 }
 
 impl Mailbox {
+    pub fn clear_media(&self) {
+        self.audio.clear();
+        self.scheduled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        *self.inner.lock().unwrap_or_else(|e| e.into_inner()) = Pending::default();
+        *self.timing.lock().unwrap_or_else(|e| e.into_inner()) = Timing::default();
+    }
+    pub fn select_display(&self, display: u32) {
+        self.timing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .display = Some(display);
+    }
+    pub fn host_timing(&self, row: crate::statistics::FrameTiming) {
+        let mut timing = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+        if Some(row.display) != timing.display {
+            return;
+        }
+        timing.clock_offset_us = row.offset;
+        timing.statistics.host(row);
+    }
+    pub fn uploaded(&self, pts: u64) {
+        if let Ok(now) = kyproto::clock::now_micros() {
+            self.timing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .statistics
+                .uploaded(pts, now);
+        }
+    }
     pub fn put(&self, frame: Frame) {
+        self.put_latest(frame, None);
+    }
+    fn put_latest(&self, frame: Frame, pts: Option<u64>) {
         let now = Instant::now();
         let mut timing = self.timing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(previous) = timing.ready {
@@ -62,9 +106,10 @@ impl Mailbox {
         timing.ready = Some(now);
         drop(timing);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.2 = Some(now);
-        if inner.0.replace(frame).is_some() {
-            inner.1 += 1;
+        inner.ready = Some(now);
+        inner.pts = pts;
+        if inner.frame.replace(frame).is_some() {
+            inner.dropped += 1;
         }
     }
 
@@ -75,7 +120,7 @@ impl Mailbox {
             .load(std::sync::atomic::Ordering::Relaxed)
             == 0
         {
-            self.put(frame);
+            self.put_latest(frame, Some(pts));
             return;
         }
         let mut queue = self.scheduled.lock().unwrap_or_else(|e| e.into_inner());
@@ -86,16 +131,19 @@ impl Mailbox {
         queue.push_back((pts, frame));
     }
     pub fn take(&self) -> Option<Frame> {
+        self.take_timed().map(|(frame, _)| frame)
+    }
+    pub fn take_timed(&self) -> Option<(Frame, Option<u64>)> {
         let position = self
             .audio
             .position
             .load(std::sync::atomic::Ordering::Relaxed);
         let mut scheduled = self.scheduled.lock().unwrap_or_else(|e| e.into_inner());
         if position == 0 && !scheduled.is_empty() {
-            let (_, newest) = scheduled.pop_back().unwrap();
+            let (pts, newest) = scheduled.pop_back().unwrap();
             self.discarded(scheduled.len() as u64);
             scheduled.clear();
-            return Some(newest);
+            return Some((newest, Some(pts)));
         }
         let mut due = None;
         let mut due_pts = 0;
@@ -113,23 +161,23 @@ impl Mailbox {
                 "av_sync",
                 Duration::from_micros(position.saturating_sub(due_pts)),
             );
-            return due;
+            return due.map(|frame| (frame, Some(due_pts)));
         }
 
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let frame = inner.0.take();
-        if let Some(ready) = inner.2.take() {
+        let frame = inner.frame.take();
+        if let Some(ready) = inner.ready.take() {
             self.record("queue", ready.elapsed());
         }
-        frame
+        frame.map(|frame| (frame, inner.pts.take()))
     }
 
     pub fn discarded(&self, count: u64) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).1 += count;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).dropped += count;
     }
 
     pub fn dropped(&self) -> u64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).1
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).dropped
     }
 
     pub fn record(&self, phase: &'static str, duration: Duration) {
@@ -155,7 +203,7 @@ impl Mailbox {
     pub fn synchronize(&self, offset_us: i64, rtt_us: i64) {
         let mut timing = self.timing.lock().unwrap_or_else(|e| e.into_inner());
         timing.clock_offset_us = Some(offset_us);
-        timing.clock_rtt_us = rtt_us;
+        timing.clock_rtt_us = Some(rtt_us);
     }
 
     pub fn statistics(&self) -> godot::prelude::VarDictionary {
@@ -184,7 +232,9 @@ impl Mailbox {
         result.set("clock_synchronized", timing.clock_offset_us.is_some());
         if let Some(offset) = timing.clock_offset_us {
             result.set("clock_offset_ms", offset as f64 / 1000.0);
-            result.set("clock_rtt_ms", timing.clock_rtt_us as f64 / 1000.0);
+            if let Some(rtt) = timing.clock_rtt_us {
+                result.set("clock_rtt_ms", rtt as f64 / 1000.0);
+            }
         }
         result
     }

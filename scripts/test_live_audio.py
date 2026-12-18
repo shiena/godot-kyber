@@ -16,11 +16,11 @@ def main():
     parser.add_argument("--godot", required=True)
     args = parser.parse_args()
     reports = []
-    for mode, kind in [(0, "shared"), (1, "shared"), (2, "shared"), (2, "standalone")]:
+    for mode in range(3):
         with tempfile.TemporaryDirectory(prefix="live-audio-", dir=ROOT / "target") as temp:
             directory = pathlib.Path(temp)
             with (directory / "godot.log").open("w", encoding="utf-8") as log:
-                process = subprocess.Popen([args.godot, "--headless", "--path", str(ROOT / "demo"), "--script", "tests/process/live_audio.gd", "--", temp, str(mode), "14480", kind], stdout=log, stderr=subprocess.STDOUT)
+                process = subprocess.Popen([args.godot, "--headless", "--path", str(ROOT / "demo"), "--script", "tests/process/live_audio.gd", "--", temp, str(mode), "14480"], stdout=log, stderr=subprocess.STDOUT)
                 try:
                     code = process.wait(timeout=40)
                 except subprocess.TimeoutExpired:
@@ -34,8 +34,8 @@ def main():
             report = json.loads((directory / "live-audio.json").read_text(encoding="utf-8"))
             if code or not report["success"]:
                 raise RuntimeError((directory / "godot.log").read_text(encoding="utf-8"))
-            reports.append({"mode": mode, "kind": kind, **report})
-            print("Live audio", kind, "mode", mode, "passed:", report["samples"], "samples", flush=True)
+            reports.append({"mode": mode, **report})
+            print("Live audio mode", mode, "passed:", report["samples"], "samples", flush=True)
     output = ROOT / "target/test-results/live-audio.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(reports, indent=2), encoding="utf-8")

@@ -52,7 +52,7 @@ if args.test:
         script = script.replace(" -> bool:\n\tif video", " -> void:\n\tif video").replace(" -> bool:\n\tif scene", " -> void:\n\tif scene")
         script = script.replace("return false", "return")
         script = script.replace("func _finish(success: bool) -> void:", "func _finish(success: bool) -> void:\n\tset_process(false)")
-        script = script.replace("video.start_sender(args[3],", "video.start_sender(ProjectSettings.globalize_path(args[3]),")
+        script = script.replace("video.start_file(args[3],", "video.start_file(ProjectSettings.globalize_path(args[3]),")
         if target == "audio.gd":
             script = script.replace("args[2]", "ProjectSettings.globalize_path(args[2])")
         if target == "rpc.gd":

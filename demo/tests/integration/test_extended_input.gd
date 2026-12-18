@@ -3,6 +3,8 @@
 
 extends GutTest
 
+const Fixture = preload("res://tests/fixture_config.gd")
+
 var relay: KyberInputRelay
 
 func before_each() -> void:
@@ -36,9 +38,9 @@ func test_host_touch_uses_one_finger_and_releases_on_reset() -> void:
 	var session := KyberSession.new()
 	add_child_autofree(session)
 	relay.session = session
-	assert_true(session.connect_to_host("fixture", 8080, "", "", ""))
-	assert_true(await wait_until(func(): return session.get_state() == KyberSession.CONNECTED, 2.0))
-	assert_true(session.start_stream(42, 64, 32, 1000000, false))
+	assert_true(session.open(Fixture.connection("fixture", 8080), ""))
+	assert_true(await wait_until(func(): return session.data_state == KyberSession.DATA_READY, 2.0))
+	assert_true(session.start_stream(Fixture.stream()))
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.STREAMING, 2.0))
 	var touch := InputEventScreenTouch.new()
 	touch.index = 3
@@ -73,10 +75,16 @@ func test_sdk_rumble_callback_reaches_session_with_normalized_values() -> void:
 	var session := KyberSession.new()
 	add_child_autofree(session)
 	watch_signals(session)
-	assert_true(session.connect_to_host("fixture", 8080, "", "", ""))
-	assert_true(await wait_until(func(): return session.get_state() == KyberSession.CONNECTED, 2.0))
-	assert_true(session.start_stream(42, 64, 32, 1000000, false))
+	relay.session = session
+	assert_true(session.open(Fixture.connection("fixture", 8080), ""))
+	assert_true(await wait_until(func(): return session.data_state == KyberSession.DATA_READY, 2.0))
+	assert_true(session.start_stream(Fixture.stream()))
 	assert_true(await wait_until(func(): return session.get_state() == KyberSession.STREAMING, 2.0))
 	assert_true(session.send_gamepad_button(0, JOY_BUTTON_A, true))
 	await wait_process_frames(3)
 	assert_signal_emitted_with_parameters(session, "gamepad_rumble_received", [0, 1.0, 0.0, 5.0])
+	assert_signal_emitted_with_parameters(relay, "rumble_received", [0, 1.0, 0.0, 5.0])
+	relay.session = null
+	assert_true(session.send_gamepad_button(0, JOY_BUTTON_A, true))
+	await wait_process_frames(3)
+	assert_signal_emit_count(relay, "rumble_received", 1)

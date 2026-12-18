@@ -9,7 +9,7 @@ func _initialize() -> void:
 func _run() -> void:
     var args := OS.get_cmdline_user_args()
     var directory := args[0]
-    var sender := KyberFileVideo.new()
+    var sender := KyberMediaSender.new()
     var session := KyberSession.new()
     var receiver := AudioStreamPlayer.new()
     root.add_child(sender)
@@ -35,34 +35,27 @@ func _run() -> void:
     AudioServer.add_bus_effect(target_bus, capture)
     receiver.bus = "KyberReceiveTest"
     sender.transport_mode = int(args[1]) if args.size() > 1 else 0
-    assert(sender.start_audio_sender("127.0.0.1", 14480))
+    assert(sender.start_audio("127.0.0.1", 14480))
     assert(sender.capture_audio_bus("KyberSourceTest"))
     while sender.get_connection_code().is_empty():
         await process_frame
-    var standalone := args.size() > 3 and args[3] == "standalone"
-    if not standalone:
-        assert(session.start_receiver("127.0.0.1", int(args[2]) if args.size() > 2 else 14480, sender.get_connection_code()))
-    var stream := KyberAudioStream.new()
-    if standalone:
-        stream.host = "127.0.0.1"
-        stream.port = int(args[2]) if args.size() > 2 else 14480
-        stream.set_connection_code(sender.get_connection_code())
-    else:
-        stream.set_session(session)
+    assert(session.start_receiver("127.0.0.1", int(args[2]) if args.size() > 2 else 14480, sender.get_connection_code()))
+    var stream := session.create_audio_stream()
     receiver.stream = stream
     receiver.play()
     var duplicate: AudioStreamPlayer
     var duplicate_stream: KyberAudioStream
-    var duplicate_checked := standalone
+    var duplicate_checked := false
     var restarted := false
     var start := Time.get_ticks_msec()
     var index := 0
     var samples := 0
     var energy := 0.0
-    while Time.get_ticks_msec() - start < (20000 if standalone else 8000):
-        if not standalone and duplicate == null and not duplicate_checked and Time.get_ticks_msec() - start > 1000:
-            duplicate_stream = KyberAudioStream.new()
-            duplicate_stream.set_session(session)
+    # Keep the FEC session open past the video idle timeout.
+    var duration := 20000 if sender.transport_mode == 2 else 8000
+    while Time.get_ticks_msec() - start < duration:
+        if duplicate == null and not duplicate_checked and Time.get_ticks_msec() - start > 1000:
+            duplicate_stream = session.create_audio_stream()
             duplicate = AudioStreamPlayer.new()
             duplicate.stream = duplicate_stream
             root.add_child(duplicate)
@@ -90,7 +83,7 @@ func _run() -> void:
         for value in pcm:
             energy += value.length_squared()
         await process_frame
-    assert(standalone or session.is_active())
+    assert(session.is_active())
     assert(stream.get_last_error().is_empty(), stream.get_last_error())
     receiver.stop()
     session.close()

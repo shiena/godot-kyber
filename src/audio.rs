@@ -123,6 +123,11 @@ pub struct AudioMailbox {
     pub dropped: AtomicU64,
 }
 impl AudioMailbox {
+    pub fn clear(&self) {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.position.store(0, Ordering::Relaxed);
+        self.received.store(0, Ordering::Relaxed);
+    }
     pub fn push(&self, pts: u64, pcm: Vec<f32>) {
         self.received
             .fetch_add((pcm.len() / 2) as u64, Ordering::Relaxed);

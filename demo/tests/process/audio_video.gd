@@ -11,7 +11,7 @@ func _run() -> void:
     var directory := args[1]
     var sender := args[0] == "sender"
     var address := args[4] if args.size() > 4 else "127.0.0.1"
-    var video := KyberFileVideo.new()
+    var video := KyberMediaSender.new()
     var session := KyberSession.new()
     var player := VideoStreamPlayer.new()
     var audio_player := AudioStreamPlayer.new()
@@ -27,7 +27,7 @@ func _run() -> void:
     AudioServer.add_bus_effect(bus, capture)
     player.bus = "KyberAudioTest"
     audio_player.bus = "KyberAudioTest"
-    var stream := KyberVideoStream.new()
+    var stream := session.create_video_stream()
     if args.size() > 8:
         video.video_codec = 1 if args[8] == "h264" else 0
     if args.size() > 9:
@@ -35,7 +35,7 @@ func _run() -> void:
         session.acceleration = int(args[9])
     if sender:
         video.transport_mode = int(args[6]) if args.size() > 6 else 0
-        if not video.start_sender(args[2], address, int(args[3]), true):
+        if not video.start_file(args[2], address, int(args[3]), true):
             quit(1)
             return
         while video.get_connection_code().is_empty():
@@ -53,11 +53,9 @@ func _run() -> void:
             return
         if args.size() > 7 and args[7] == "audio-stream":
             stream.audio_enabled = false
-            audio_stream = KyberAudioStream.new()
-            audio_stream.set_session(session)
+            audio_stream = session.create_audio_stream()
             audio_player.stream = audio_stream
             audio_player.play()
-        stream.set_session(session)
         player.stream = stream
         player.play()
     var duration := int(args[5]) if args.size() > 5 else (16 if sender else 12)

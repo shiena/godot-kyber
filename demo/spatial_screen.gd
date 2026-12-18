@@ -4,12 +4,12 @@
 extends MeshInstance3D
 
 @export var client_path: NodePath
-var client: KyberClient
+var client: KyberSession
 var video_material: StandardMaterial3D
 
 
 func _ready() -> void:
-	client = get_node(client_path) as KyberClient
+	client = get_node(client_path) as KyberSession
 	video_material = StandardMaterial3D.new()
 	video_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material_override = video_material

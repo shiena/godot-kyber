@@ -8,13 +8,13 @@
 ## Godot音声バスを送信する
 
 ```gdscript
-var sender := KyberFileVideo.new()
+var sender := KyberMediaSender.new()
 add_child(sender)
-if sender.start_audio_sender("0.0.0.0", 4433):
+if sender.start_audio("0.0.0.0", 4433):
     sender.capture_audio_bus("Music")
 ```
 
-キャプチャ前に対象のバスを作成します。映像も送る場合は、`start_audio_sender()`の代わりに`start_viewport_sender()`を呼んでから音声バスを指定します。準備完了後に`get_connection_code()`で接続コードを取得し、受信側へ渡します。ファイル送信ではライブ入力ではなくファイルの音声トラックを使用します。
+キャプチャ前に対象のバスを作成します。映像も送る場合は、`start_audio()`の代わりに`start_viewport()`を呼んでから音声バスを指定します。準備完了後に`get_connection_code()`で接続コードを取得し、受信側へ渡します。ファイル送信ではライブ入力ではなくファイルの音声トラックを使用します。
 
 バスの末尾に`AudioEffectCapture`を追加し、ステレオPCMを状態付き線形補間で48 kHzへ変換します。ワーカーで20 ms単位のOpusへ圧縮します。映像と音声にはKyProtoのクロックを使います。`stop_audio_capture()`または送信停止で、追加したエフェクトを削除します。バスの並べ替えに対応します。対象バスやエフェクトが削除されると、エラーを通知して送信を止めます。キューは上限付きで、過負荷時には古い音声を飛ばします。受信者がいない間の音声は保持しません。
 
@@ -59,51 +59,25 @@ if sender.start_audio_sender("0.0.0.0", 4433):
 
 ## AudioStreamPlayerで再生する
 
-```gdscript
-var stream := KyberAudioStream.new()
-stream.host = "192.168.0.10"
-stream.port = 4433
-stream.set_connection_code(connection_code)
-$AudioStreamPlayer.stream = stream
-$AudioStreamPlayer.play()
-```
-
-独立した受信接続を作成します。`AudioStreamPlayer`・`AudioStreamPlayer2D`・`AudioStreamPlayer3D`の標準AudioStreamインターフェースで、音量、バス、空間音響を扱えます。停止すると独立接続を切断し、再生すると新たに接続します。エラーは`stream.get_last_error()`で確認します。接続コードはリソースへ保存しません。シークと自動再接続は未対応です。
-
-映像と接続を共有する場合は次のように設定します。
+セッションの受信開始後に音声リソースを作成し、`AudioStreamPlayer`、`AudioStreamPlayer2D`、`AudioStreamPlayer3D`のいずれかへ設定します。映像と音声を別々に再生するときは、映像リソースの音声を無効にします。
 
 ```gdscript
-session.start_receiver(host, port, connection_code)
-var audio := KyberAudioStream.new()
-audio.set_session(session)
-$AudioStreamPlayer.stream = audio
-var video := KyberVideoStream.new()
-video.audio_enabled = false
-video.set_session(session)
-$VideoStreamPlayer.stream = video
-$AudioStreamPlayer.play()
-$VideoStreamPlayer.play()
+if session.start_receiver(host, port, connection_code):
+    $AudioStreamPlayer.stream = session.create_audio_stream()
+    var video := session.create_video_stream()
+    video.audio_enabled = false
+    $VideoStreamPlayer.stream = video
+    $AudioStreamPlayer.play()
+    $VideoStreamPlayer.play()
 ```
 
-`set_session()`は受信開始後、再生開始前に呼びます。その接続の音声Mailboxを参照するため、セッションを再起動したら再設定します。1セッションで音声を消費できるプレイヤーは1つです。2つ目はエラーになり、PCMを分けて消費することはありません。別の音声プレイヤーを使う場合は、例のように動画リソースの音声を無効にします。映像は推定音声再生位置に追従します。音声プレイヤーの停止では共有セッションを切断しません。終了時に明示的に閉じてください。一時停止中も受信を続け、古い音声の保持量には上限があります。音声と映像の一時停止は独立しているため、必要に応じて両方を止めます。
-
-音声ミキサーではKyberの`kyaudioreg`とGodotの`AudioStreamPlaybackResampled`を使います。音声スレッドからシーンのノードにはアクセスしません。既存KyberホストのOpus音声も同じ再生経路を利用します。設定は本ガイドのホスト受信の節を参照してください。
+1セッションの音声を読み出せるプレイヤーは1つです。音声と映像は個別に一時停止できます。プレイヤーを停止してもセッションは維持されます。セッションを閉じてから新たに接続したら音声リソースを作り直します。ミキサーはシーンのノードにアクセスせず、Kyberの`kyaudioreg`とGodotの`AudioStreamPlaybackResampled`を使います。
 
 ## 既存Kyberホストから音声を受信する
 
-`KyberSession`でホストへ接続します。`connected`シグナルの後で、音声を有効にして配信を要求します。
+`data_ready`の後、`stream_config.audio_enabled = true`を設定して`session.start_stream(stream_config)`を呼びます。映像と一緒に再生する場合は`session.create_video_stream()`を使います。音声を別のプレイヤーへ出す場合は上の例を参照してください。詳しくは[ホストの設定](host_ja.md)を参照してください。
 
-```gdscript
-session.start_stream(display_id, 1280, 720, 20000000, true)
-var stream := KyberVideoStream.new()
-stream.set_session(session)
-$VideoStreamPlayer.stream = stream
-$VideoStreamPlayer.play()
-```
-
-音声を別のプレイヤーへ出す場合は、本ガイドの`KyberAudioStream`共有例を使います。`connect_to_host()`で接続を作成してから`set_session()`を呼びます。別のプレイヤーが音声を消費する場合は、`KyberVideoStream.audio_enabled`を無効にします。独立した`KyberVideoStream`の`source = KyberHost`では、`audio_enabled`がホストへの音声要求を制御します。低レベルの`KyberClient`は内部のジェネレーターで再生します。`KyberAudioStream`単独の接続コードはアドオン用プロトコルです。ホスト接続には`set_session()`を使います。
-
-認証、エンドポイントの合意、再接続にはSDKを使います。SDKの音声エンドポイントから共通のOpusデコーダーと`kyaudioreg`へ渡します。映像のPTSも保持し、推定音声再生位置に合わせて表示します。ホスト音声の要求はSDKのReliableエンドポイントを使用します。ファイル送信用の`transport_mode`は適用しません。音量・ミュートはSDKのコマンドではなく、Godotプレイヤーで制御します。
+認証、エンドポイントの合意、再接続にはSDKを使います。SDKの音声エンドポイントから共通のOpusデコーダーと`kyaudioreg`へ渡します。映像のPTSも保持し、推定音声再生位置に合わせて表示します。ホスト音声は`KyberStreamConfig.audio_protocol`で設定し、既定値はReliableです。ファイル送信用の`transport_mode`は適用しません。音量・ミュートはSDKのコマンドではなく、Godotプレイヤーで制御します。
 
 Opusを48 kHz・ステレオへ復号します。モノラル・ステレオの`OpusHead`（mapping family 0）、pre-skip、出力ゲインに対応します。パケット長は2.5〜120 msに対応します。その他のコーデックや多チャンネル配置はエラーにします。画面配信に伴う音声要求が対象で、ホストへの音声専用要求は未公開です。ホスト側の音声バックエンドが利用できない場合は、要求が拒否されることがあります。映像だけを受信する場合は`false`を指定します。
 
@@ -111,7 +85,7 @@ Opusを48 kHz・ステレオへ復号します。モノラル・ステレオの`
 
 ## 転送方式とプロトコル互換性
 
-送信開始前に`KyberFileVideo.transport_mode`を指定します。
+送信開始前に`KyberMediaSender.transport_mode`を指定します。
 
 | 値 | 転送方式 | 動作 |
 |---|---|---|
@@ -123,4 +97,4 @@ Opusを48 kHz・ステレオへ復号します。モノラル・ステレオの`
 
 Reliableは既存の`certificate_hash:token`形式とリビジョン2のペイロード・エンドポイントを維持します。映像は0、完了通知は2、クロックは4、音声は6です。Unreliableは`k3:1:certificate_hash:token`、FECは`k3:2:certificate_hash:token`を使い、受信側がコードから方式を選びます。`k3`は接続コード形式の識別子であり、SDKのABIではありません。古い受信側は新形式を拒否します。直前のリビジョン2対応アドオンと接続する場合はReliableを使います。リビジョン1の映像専用送信も引き続き受信できます。公式Kyberホストとは別のアプリ用プロトコルです。
 
-`audio_dropped_packets`はMailboxの上書きと、転送層が通知した音声欠落の合計です。FECで回復済みの欠落は含めません。既存の性能統計は`KyberSession`と`KyberFileVideo`で引き続き取得できます。
+`audio_dropped_packets`はMailboxの上書きと、転送層が通知した音声欠落の合計です。FECで回復済みの欠落は含めません。既存の性能統計は`KyberSession`と`KyberMediaSender`で引き続き取得できます。

@@ -3,10 +3,11 @@
 
 extends GutTest
 
+const Fixture = preload("res://tests/fixture_config.gd")
+
 func _receive_host_audio(separate_audio: bool, reconnect: bool = false) -> void:
     var session := KyberSession.new()
     add_child_autofree(session)
-    session.auto_reconnect = reconnect
     AudioServer.add_bus()
     var bus := AudioServer.bus_count - 1
     AudioServer.set_bus_name(bus, "KyberHostAudioTest")
@@ -18,16 +19,14 @@ func _receive_host_audio(separate_audio: bool, reconnect: bool = false) -> void:
     var audio := AudioStreamPlayer.new()
     add_child_autofree(audio)
     audio.bus = "KyberHostAudioTest"
-    assert_true(session.connect_to_host("sdk-reconnect" if reconnect else "sdk-audio", 8080, "", "", ""))
-    assert_true(await wait_until(func(): return session.get_state() == KyberSession.CONNECTED, 2.0))
-    assert_true(session.start_stream(42, 64, 32, 1000000, true))
-    var stream := KyberVideoStream.new()
+    assert_true(session.open(Fixture.connection("sdk-reconnect" if reconnect else "sdk-audio", 8080, reconnect), ""))
+    assert_true(await wait_until(func(): return session.data_state == KyberSession.DATA_READY, 2.0))
+    assert_true(session.start_stream(Fixture.stream(true)))
+    var stream := session.create_video_stream()
     stream.audio_enabled = not separate_audio
-    stream.set_session(session)
     video.stream = stream
-    var audio_stream := KyberAudioStream.new()
+    var audio_stream := session.create_audio_stream()
     if separate_audio:
-        audio_stream.set_session(session)
         audio.stream = audio_stream
         audio.play()
     video.play()

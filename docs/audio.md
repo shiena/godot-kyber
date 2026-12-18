@@ -8,13 +8,13 @@
 ## Send a Godot audio bus
 
 ```gdscript
-var sender := KyberFileVideo.new()
+var sender := KyberMediaSender.new()
 add_child(sender)
-if sender.start_audio_sender("0.0.0.0", 4433):
+if sender.start_audio("0.0.0.0", 4433):
     sender.capture_audio_bus("Music")
 ```
 
-Create the bus before capture. To send video too, call `start_viewport_sender()` instead of `start_audio_sender()`, then attach the bus. Read `get_connection_code()` once available and give it to receivers. File senders use their file track instead of live capture.
+Create the bus before capture. To send video too, call `start_viewport()` instead of `start_audio()`, then attach the bus. Read `get_connection_code()` once available and give it to receivers. File senders use their file track instead of live capture.
 
 Capture appends an `AudioEffectCapture` to the bus. It converts stereo PCM to 48 kHz using stateful linear interpolation and encodes 20 ms Opus packets on the worker. Video and audio use the KyProto clock. Stop with `stop_audio_capture()` or stop the sender. The addon removes its own effect; bus reordering is supported. Removing the captured bus/effect stops the sender with an error. Capture queues are bounded; overflow skips old audio rather than accumulating latency. No receiver means captured samples are discarded.
 
@@ -59,51 +59,25 @@ These settings apply to microphone capture. Bus capture of generated/game audio,
 
 ## Play through AudioStreamPlayer
 
-```gdscript
-var stream := KyberAudioStream.new()
-stream.host = "192.168.0.10"
-stream.port = 4433
-stream.set_connection_code(connection_code)
-$AudioStreamPlayer.stream = stream
-$AudioStreamPlayer.play()
-```
-
-The resource creates its own receiver. `AudioStreamPlayer`, `AudioStreamPlayer2D`, and `AudioStreamPlayer3D` can use the standard AudioStream interface for volume, routing, and spatial playback. Stop disconnects a standalone receiver; play creates a new connection. Inspect `stream.get_last_error()` for failures. The connection code is runtime-only and isn't saved in the resource. Seeking and automatic reconnection aren't supported.
-
-To share reception with video:
+Start the session before creating an audio resource. Assign it to an `AudioStreamPlayer`, `AudioStreamPlayer2D`, or `AudioStreamPlayer3D`. For video with a separate audio player, disable audio consumption on the video resource.
 
 ```gdscript
-session.start_receiver(host, port, connection_code)
-var audio := KyberAudioStream.new()
-audio.set_session(session)
-$AudioStreamPlayer.stream = audio
-var video := KyberVideoStream.new()
-video.audio_enabled = false
-video.set_session(session)
-$VideoStreamPlayer.stream = video
-$AudioStreamPlayer.play()
-$VideoStreamPlayer.play()
+if session.start_receiver(host, port, connection_code):
+    $AudioStreamPlayer.stream = session.create_audio_stream()
+    var video := session.create_video_stream()
+    video.audio_enabled = false
+    $VideoStreamPlayer.stream = video
+    $AudioStreamPlayer.play()
+    $VideoStreamPlayer.play()
 ```
 
-Call `set_session()` after starting the receiver, before playback. It snapshots that connection's audio mailbox; reattach after restarting the session. There is one audio consumer per session. A second audio consumer is rejected instead of splitting PCM between players. Disable video resource audio as shown when using a separate audio player. Video follows the estimated audio playback position. Stopping the audio player doesn't close the shared session; close it explicitly. Pause doesn't stop network reception and old audio is bounded. Separate audio/video player pause controls are independent; pause both when needed.
-
-The audio mixer pulls through Kyber's `kyaudioreg` and Godot's `AudioStreamPlaybackResampled`. It doesn't access scene nodes from the audio thread. Existing-host Opus audio uses the same playback path; see the host section in this guide.
+Use one audio consumer per session. Both players can pause independently. Stopping a player keeps the session open. After closing and reopening the session, create a new audio stream. The mixer uses Kyber's `kyaudioreg` and Godot's `AudioStreamPlaybackResampled` without accessing scene nodes.
 
 ## Receive audio from an existing Kyber host
 
-Connect a `KyberSession` to the host. After its `connected` signal, request the display with audio enabled:
+After `data_ready`, set `stream_config.audio_enabled = true` and call `session.start_stream(stream_config)`. Use `session.create_video_stream()` for combined playback, or the separate players shown above. See [host configuration](host.md).
 
-```gdscript
-session.start_stream(display_id, 1280, 720, 20000000, true)
-var stream := KyberVideoStream.new()
-stream.set_session(session)
-$VideoStreamPlayer.stream = stream
-$VideoStreamPlayer.play()
-```
-
-Use the shared `KyberAudioStream` example in this guide to route audio to a separate player. Attach it after `connect_to_host()` has created the session. Disable `KyberVideoStream.audio_enabled` when another player consumes its audio. A standalone `KyberVideoStream` with `source = KyberHost` uses `audio_enabled` to control the host request. A low-level `KyberClient` plays audio through its internal generator. Standalone `KyberAudioStream` connection codes still address the addon protocol; use `set_session()` for a host connection.
-
-The SDK handles host authentication, endpoint negotiation, and reconnection. Its audio endpoint feeds the same Opus decoder and `kyaudioreg` used by addon streams. Host video PTS is retained for selection against the audio playback position. Audio is requested on the SDK Reliable endpoint; the file sender's `transport_mode` doesn't configure host streams. SDK volume/mute commands aren't used: control the Godot player instead.
+The SDK handles host authentication, endpoint negotiation, and reconnection. Its audio endpoint feeds the same Opus decoder and `kyaudioreg` used by addon streams. Host video PTS is retained for selection against the audio playback position. Set `KyberStreamConfig.audio_protocol` for host audio. It defaults to Reliable. SDK volume/mute commands aren't used: control the Godot player instead.
 
 Supported audio is Opus decoded to stereo 48 kHz, including mono/stereo `OpusHead` mapping family 0, pre-skip, and output gain. Packet durations from 2.5 to 120 ms are accepted. Other codecs and multichannel mappings report an error. Only audio accompanying a display request is supported. Audio-only host requests are not exposed. The host may reject an audio request if its audio backend is unavailable; use `false` for video-only reception.
 
@@ -111,7 +85,7 @@ The integration is implemented for the common desktop/mobile code path. Verifica
 
 ## Transport and protocol compatibility
 
-Set `KyberFileVideo.transport_mode` before starting a sender:
+Set `KyberMediaSender.transport_mode` before starting a sender:
 
 | Value | Transport | Behavior |
 |---|---|---|
@@ -123,4 +97,4 @@ This selects the official SDK drivers, not a new FEC implementation. Recovery ha
 
 Reliable retains the existing `certificate_hash:token` code and revision 2 payload/endpoints (video 0, completion 2, clock 4, audio 6). Unreliable and FEC use `k3:1:certificate_hash:token` and `k3:2:certificate_hash:token`; receivers select the transport from the code. `k3` identifies the new code format, not an SDK ABI. Older receivers reject these new codes. Use Reliable for compatibility with the preceding revision 2 addon. Revision 1 video-only senders remain accepted. This application protocol isn't compatible with an official Kyber host.
 
-`audio_dropped_packets` counts mailbox overwrites and missing audio packets reported by the transport. It doesn't count losses already recovered by FEC. Existing performance statistics remain available through `KyberSession` and `KyberFileVideo`.
+`audio_dropped_packets` counts mailbox overwrites and missing audio packets reported by the transport. It doesn't count losses already recovered by FEC. Existing performance statistics remain available through `KyberSession` and `KyberMediaSender`.

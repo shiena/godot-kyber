@@ -79,7 +79,10 @@ def main():
     path = ctl / "kyclient/src/capi.rs"
     content = path.read_text(encoding="utf-8")
     marker = '\n#[cfg(all(feature = "kymux", not(target_family = "wasm")))]\n#[path = "godot_bridge.rs"]\nmod godot_bridge;\n'
+    content = content.replace(marker, "")
+    marker = marker.replace("mod godot_bridge;", "pub mod godot_bridge;")
     edits[path] = content if marker in content else content + marker
+    edits[ctl / "kyclient/src/commands.rs"] = (ROOT / "sdk/commands.rs").read_text(encoding="utf-8")
     edits[ctl / "kyclient/src/godot_bridge.rs"] = (ROOT / "sdk/godot_bridge.rs").read_text(encoding="utf-8")
     path = ctl / "kyclient/Cargo.toml"
     edits[path] = replace_once(git(ctl, "show", "HEAD:kyclient/Cargo.toml") + "\n", "[dependencies]", '[dependencies]\nkeycode = "1.0"')
@@ -127,6 +130,14 @@ pub extern "C" fn kynput_get_external_client_config() -> Box<PipelineConfig> {
     edits[path] = replace_once(path.read_text(encoding="utf-8"),
         'Ok(counter * 1_000_000 / frequency)',
         'Ok((i128::from(counter) * 1_000_000 / i128::from(frequency)) as i64)')
+    # Reject oversized named-stream and RPC packets before allocating their payloads.
+    path = sdk / "kymux/kymux-types/src/data.rs"
+    edits[path] = replace_once(path.read_text(encoding="utf-8"),
+        "        let mut buf = BytesMut::zeroed(size as usize);",
+        '''        if size > 65_536 {
+            return Err(std::io::Error::new(ErrorKind::InvalidData, "Data packet exceeds 64 KiB"));
+        }
+        let mut buf = BytesMut::zeroed(size as usize);''')
     # Route media packets to the embedding application's native backend.
     path = ctl / "kyclient/Cargo.toml"
     content = edits[path]

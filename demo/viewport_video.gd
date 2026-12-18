@@ -51,7 +51,7 @@ func _process(delta: float) -> void:
 func _start() -> void:
 	if mode.selected == 0:
 		video.transport_mode = transport.selected
-		if video.start_viewport_sender(captured, address.text, int(port.value), 24):
+		if video.start_viewport(captured, address.text, int(port.value), 24):
 			if audio_source.selected == 1:
 				video.capture_audio_bus(audio_bus.text)
 			elif audio_source.selected == 2:

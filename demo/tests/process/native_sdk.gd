@@ -15,14 +15,17 @@ func _run() -> void:
 	var session := KyberSession.new()
 	root.add_child(session)
 	# A closed local port exercises the real SDK's asynchronous failure path.
-	if not session.connect_to_host("127.0.0.1", 1, "", "", ""):
+	var config := KyberConnectionConfig.new()
+	config.host = "127.0.0.1"
+	config.port = 1
+	if not session.open(config, ""):
 		push_error("Embedded SDK rejected a valid connection configuration")
 		quit(1)
 		return
 	var deadline := Time.get_ticks_msec() + 10000
-	while session.get_state() != KyberClient.FAILED and Time.get_ticks_msec() < deadline:
+	while session.get_state() != KyberSession.FAILED and Time.get_ticks_msec() < deadline:
 		await process_frame
-	var failed := session.get_state() == KyberClient.FAILED
+	var failed := session.get_state() == KyberSession.FAILED
 	session.close()
 	session.queue_free()
 	await process_frame
@@ -34,8 +37,8 @@ func _run() -> void:
 
 
 func _test_native_video() -> bool:
-	var sender := KyberFileVideo.new()
-	var receiver := KyberFileVideo.new()
+	var sender := KyberMediaSender.new()
+	var receiver := KyberSession.new()
 	root.add_child(sender)
 	root.add_child(receiver)
 	var capabilities := sender.get_media_capabilities()
@@ -53,7 +56,7 @@ func _test_native_video() -> bool:
 	socket.close()
 	var arguments := OS.get_cmdline_user_args()
 	var path := arguments[0] if arguments.size() > 0 else ProjectSettings.globalize_path("res://tests/fixtures/video sample.mp4")
-	var valid := sender.start_sender(path, "127.0.0.1", port, false)
+	var valid := sender.start_file(path, "127.0.0.1", port, false)
 	var deadline := Time.get_ticks_msec() + 15000
 	while valid and sender.get_connection_code().is_empty() and not sender.has_failed() and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -62,7 +65,7 @@ func _test_native_video() -> bool:
 		valid = receiver.start_receiver("127.0.0.1", port, sender.get_connection_code())
 	while valid and (sender.is_active() or receiver.is_active()) and Time.get_ticks_msec() < deadline:
 		await process_frame
-	valid = valid and not sender.is_active() and not receiver.is_active() and not sender.has_failed() and not receiver.has_failed()
+	valid = valid and not sender.is_active() and not receiver.is_active() and not sender.has_failed() and not (receiver.get_state() == KyberSession.FAILED)
 	valid = valid and receiver.get_frame_count() > 0
 	if valid:
 		var pixel := receiver.get_texture().get_image().get_pixel(320, 180)
@@ -70,7 +73,7 @@ func _test_native_video() -> bool:
 	if not valid:
 		push_error("Native media transfer failed: " + sender.get_status() + " / " + receiver.get_status())
 	sender.stop()
-	receiver.stop()
+	receiver.close()
 	sender.queue_free()
 	receiver.queue_free()
 	await process_frame

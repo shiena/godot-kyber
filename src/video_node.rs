@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 #[derive(GodotClass)]
 #[class(base = Node)]
-pub(crate) struct KyberFileVideo {
+pub(crate) struct KyberMediaSender {
     base: Base<Node>,
     #[export]
     audio_enabled: bool,
@@ -48,7 +48,7 @@ pub(crate) struct KyberFileVideo {
 }
 
 #[godot_api]
-impl INode for KyberFileVideo {
+impl INode for KyberMediaSender {
     fn init(base: Base<Node>) -> Self {
         Self {
             base,
@@ -182,7 +182,7 @@ impl INode for KyberFileVideo {
 }
 
 #[godot_api]
-impl KyberFileVideo {
+impl KyberMediaSender {
     pub(crate) fn mailbox(&self) -> Arc<Mailbox> {
         self.frames.clone()
     }
@@ -234,7 +234,7 @@ impl KyberFileVideo {
     }
 
     #[func]
-    fn start_viewport_sender(
+    fn start_viewport(
         &mut self,
         viewport: Gd<Viewport>,
         bind_ip: GString,
@@ -310,7 +310,7 @@ impl KyberFileVideo {
     }
 
     #[func]
-    fn start_audio_sender(&mut self, bind_ip: GString, port: i32) -> bool {
+    fn start_audio(&mut self, bind_ip: GString, port: i32) -> bool {
         self.stop();
         if !(1..=65535).contains(&port) {
             return self.fail("Invalid port".into());
@@ -372,7 +372,7 @@ impl KyberFileVideo {
         self.latest_image.clone()
     }
     #[func]
-    fn start_sender(&mut self, file: GString, bind_ip: GString, port: i32, repeat: bool) -> bool {
+    fn start_file(&mut self, file: GString, bind_ip: GString, port: i32, repeat: bool) -> bool {
         self.stop();
         if !(1..=65535).contains(&port) {
             return self.fail("Port must be between 1 and 65535.".into());
@@ -389,7 +389,7 @@ impl KyberFileVideo {
         })
     }
 
-    #[func]
+    // Only KyberSession exposes the receiver to scripts.
     pub(crate) fn start_receiver(&mut self, host: GString, port: i32, code: GString) -> bool {
         self.stop();
         if !(1..=65535).contains(&port) {

@@ -7,7 +7,7 @@ English | [Japanese](README_ja.md)
 
 > Integrates [Kyber](https://kyber.tech/) video transport and multiplayer RPC with Godot.
 
-Receive video with a standard `VideoStreamPlayer` using `KyberVideoStream`. Add a `KyberSession` node to share the connection with input controls, detailed status, and statistics. Use `KyberMultiplayerPeer` with Godot's multiplayer API for RPC.
+Add a `KyberSession` to the scene and assign `session.create_video_stream()` to a standard `VideoStreamPlayer`. The session manages input, audio, connection state, and statistics. See [host configuration and named data streams](docs/host.md) for the session API. Use `KyberMultiplayerPeer` for Godot RPC.
 
 The [demo project](https://github.com/shiena/godot-kyber/tree/main/demo) includes file audio/video streaming, Viewport transmission, an existing-host receiver, and an RPC chat. Video reception keeps its aspect ratio and reports connection status independently of display pause.
 
